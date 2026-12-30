@@ -296,7 +296,7 @@ export function OnboardingScreen() {
       {/* macOS Overlay titlebar drag bar */}
       <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-5 pl-[84px]">
         <div className="flex items-center gap-2 text-[14px] font-semibold">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] bg-accent text-[12px] font-bold text-accent-fg">W</span>
+          <img src="/brand-icon.png" alt="AgentWechat" className="h-6 w-6 shrink-0" />
           <span>AgentWechat</span>
         </div>
         <div className="flex items-center gap-2">
