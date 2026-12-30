@@ -341,8 +341,27 @@ export const MessageBubble = memo(function MessageBubble({
   const openForwardDrawer = useUiStore((s) => s.openForwardDrawer);
   const openTransferModal = useUiStore((s) => s.openTransferModal);
   const openRedPacketModal = useUiStore((s) => s.openRedPacketModal);
+  const setMiniProgramModalAppId = useUiStore((s) => s.setMiniProgramModalAppId);
+  const setArticleModal = useUiStore((s) => s.setArticleModal);
+  const setGroupNoteModal = useUiStore((s) => s.setGroupNoteModal);
+  const showToast = useUiStore((s) => s.showToast);
+  const { connection, activeAccountId } = useConnection();
   const recalledText = useComposerStore((s) => s.recalledTextByMessageId[message.id]);
   const setDraft = useComposerStore((s) => s.setDraft);
+
+  const handlePatAvatar = async () => {
+    if (!connection || !activeAccountId || !message.senderId) return;
+    try {
+      await connection.client.sendPat(
+        activeAccountId,
+        { kind: "pat", threadId: message.threadId, userId: message.senderId, referenceMessageId: message.id },
+        `pat-${crypto.randomUUID()}`,
+      );
+      showToast(`已拍了拍 ${senderName}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "拍一拍失败");
+    }
+  };
 
   const outgoing = message.direction === "outgoing";
 
@@ -517,11 +536,15 @@ export const MessageBubble = memo(function MessageBubble({
           : message.summary?.kind === "channels_live"
             ? "视频号直播"
             : message.link?.sourceName || "链接分享";
+      const isMpArticle = Boolean(url && url.includes("mp.weixin.qq.com"));
+      const miniAppId = message.summary?.kind === "mini_program" ? message.summary.appName || null : null;
       return (
         <button
           type="button"
           onClick={() => {
-            if (url) void openExternalUrl(url);
+            if (miniAppId) setMiniProgramModalAppId(miniAppId);
+            else if (isMpArticle) setArticleModal({ source: { kind: "message", messageId: message.id }, title });
+            else if (url) void openExternalUrl(url);
           }}
           className="block w-[264px] overflow-hidden rounded-[10px] border border-line bg-bub-in text-left text-bub-in-ink transition hover:brightness-[0.98]"
         >
@@ -571,6 +594,22 @@ export const MessageBubble = memo(function MessageBubble({
       );
     }
 
+    // Group Note (接龙)
+    if (message.body?.startsWith("#接龙")) {
+      return (
+        <div className={`pro-bubble select-text ${outgoing ? "pro-bubble-out" : "pro-bubble-in"}`}>
+          <EmojiText text={message.body} />
+          <button
+            type="button"
+            onClick={() => setGroupNoteModal({ threadId: message.threadId, joinMessageId: message.id })}
+            className="mt-2 block rounded-[6px] bg-soft px-2.5 py-1 text-[11px] font-medium text-accent-ink hover:opacity-90"
+          >
+            参与接龙
+          </button>
+        </div>
+      );
+    }
+
     // Default: Text / Quote reply / Sticker fallback
     const bodyText = message.body || (message.type === WECHAT_MESSAGE_TYPE.STICKER ? "[动画表情]" : "[暂未支持的消息类型]");
     return (
@@ -601,7 +640,9 @@ export const MessageBubble = memo(function MessageBubble({
         />
       )}
 
-      <ProAvatar accountId={message.accountId} username={message.senderId} name={senderName} size={36} radius={6} isOwn={outgoing} />
+      <div onDoubleClick={() => void handlePatAvatar()} title="双击头像拍一拍" className="cursor-pointer">
+        <ProAvatar accountId={message.accountId} username={message.senderId} name={senderName} size={36} radius={6} isOwn={outgoing} />
+      </div>
 
       <div className={`flex min-w-0 max-w-[min(560px,68%)] flex-col gap-1 ${outgoing ? "items-end" : "items-start"}`}>
         {showSenderName && !outgoing && <span className="text-[12px] leading-[16px] text-ink-3">{senderName}</span>}

@@ -3,8 +3,15 @@ import type { ChatHistory, NativeMessage } from "@agent-wechat/shared";
 
 export type ProTheme = "graphite" | "green";
 export type ProColorMode = "system" | "light" | "dark";
-export type ProNavTab = "chats" | "contacts" | "moments" | "official" | "favorites" | "settings";
+export type ProNavTab = "chats" | "contacts" | "moments" | "official" | "favorites" | "me" | "settings";
 export type ThreadFilter = "all" | "direct" | "group" | "official";
+export type ContactsSubTab = "all" | "requests" | "labels";
+export type MomentsSubView =
+  | { kind: "feed" }
+  | { kind: "notices" }
+  | { kind: "album"; username: string; displayName?: string }
+  | { kind: "post"; postId: string };
+export type FavoritesSubView = { kind: "list" } | { kind: "new" } | { kind: "detail"; favoriteId: number };
 
 export type LightboxImageItem = {
   id: string;
@@ -26,6 +33,11 @@ export type LightboxState = {
 export type ForwardDrawerState = {
   message: NativeMessage;
   history: ChatHistory;
+};
+
+export type ArticleModalState = {
+  source: { kind: "message"; messageId: string; item?: number } | { kind: "favorite"; favoriteId: number } | { kind: "moment"; momentId: string };
+  title?: string;
 };
 
 const PREFS_KEY = "agent-wechat-pro:prefs:v1";
@@ -94,9 +106,14 @@ type UiState = {
   fontSize: number;
   sidebarWidth: number;
   activeNav: ProNavTab;
+  contactsSubTab: ContactsSubTab;
+  momentsSubView: MomentsSubView;
+  favoritesSubView: FavoritesSubView;
+  selectedOfficialAccountId: string | null;
   threadFilter: ThreadFilter;
   searchQuery: string;
   activeThreadId: string | null;
+  highlightMessageId: string | null;
   flashThreadId: string | null;
   showMinimized: boolean;
   infoDrawerOpen: boolean;
@@ -104,11 +121,24 @@ type UiState = {
   threadSearchQuery: string;
   multiSelectMode: boolean;
   selectedMessageIds: string[];
+
+  // Modals & Drawers
   lightbox: LightboxState | null;
   forwardDrawer: ForwardDrawerState | null;
   transferModal: NativeMessage | null;
   redPacketModal: NativeMessage | null;
   forwardDialogIds: string[] | null;
+  omniSearchOpen: boolean;
+  newChatModalOpen: boolean;
+  stickersPanelOpen: boolean;
+  groupQrRoomId: string | null;
+  groupNoteModal: { threadId: string; joinMessageId?: string } | null;
+  sendCardModalThreadId: string | null;
+  sendLocationModalThreadId: string | null;
+  sendShareModalThreadId: string | null;
+  reminderModalMessage: NativeMessage | null;
+  miniProgramModalAppId: string | null;
+  articleModal: ArticleModalState | null;
   toast: string | null;
 
   setTheme: (theme: ProTheme) => void;
@@ -116,9 +146,13 @@ type UiState = {
   setFontSize: (size: number) => void;
   setSidebarWidth: (width: number) => void;
   setActiveNav: (nav: ProNavTab) => void;
+  setContactsSubTab: (tab: ContactsSubTab) => void;
+  setMomentsSubView: (view: MomentsSubView) => void;
+  setFavoritesSubView: (view: FavoritesSubView) => void;
+  setSelectedOfficialAccountId: (id: string | null) => void;
   setThreadFilter: (filter: ThreadFilter) => void;
   setSearchQuery: (query: string) => void;
-  setActiveThreadId: (threadId: string | null) => void;
+  setActiveThreadId: (threadId: string | null, highlightMessageId?: string | null) => void;
   flashThread: (threadId: string) => void;
   setShowMinimized: (show: boolean) => void;
   toggleInfoDrawer: () => void;
@@ -138,6 +172,17 @@ type UiState = {
   closeRedPacketModal: () => void;
   openForwardDialog: (messageIds: string[]) => void;
   closeForwardDialog: () => void;
+  setOmniSearchOpen: (open: boolean) => void;
+  setNewChatModalOpen: (open: boolean) => void;
+  setStickersPanelOpen: (open: boolean) => void;
+  setGroupQrRoomId: (roomId: string | null) => void;
+  setGroupNoteModal: (modal: { threadId: string; joinMessageId?: string } | null) => void;
+  setSendCardModalThreadId: (threadId: string | null) => void;
+  setSendLocationModalThreadId: (threadId: string | null) => void;
+  setSendShareModalThreadId: (threadId: string | null) => void;
+  setReminderModalMessage: (message: NativeMessage | null) => void;
+  setMiniProgramModalAppId: (appId: string | null) => void;
+  setArticleModal: (modal: ArticleModalState | null) => void;
   showToast: (text: string) => void;
 };
 
@@ -153,9 +198,14 @@ export const useUiStore = create<UiState>((set, get) => ({
   fontSize: initial.fontSize,
   sidebarWidth: initial.sidebarWidth,
   activeNav: "chats",
+  contactsSubTab: "all",
+  momentsSubView: { kind: "feed" },
+  favoritesSubView: { kind: "list" },
+  selectedOfficialAccountId: null,
   threadFilter: "all",
   searchQuery: "",
   activeThreadId: null,
+  highlightMessageId: null,
   flashThreadId: null,
   showMinimized: false,
   infoDrawerOpen: false,
@@ -163,11 +213,23 @@ export const useUiStore = create<UiState>((set, get) => ({
   threadSearchQuery: "",
   multiSelectMode: false,
   selectedMessageIds: [],
+
   lightbox: null,
   forwardDrawer: null,
   transferModal: null,
   redPacketModal: null,
   forwardDialogIds: null,
+  omniSearchOpen: false,
+  newChatModalOpen: false,
+  stickersPanelOpen: false,
+  groupQrRoomId: null,
+  groupNoteModal: null,
+  sendCardModalThreadId: null,
+  sendLocationModalThreadId: null,
+  sendShareModalThreadId: null,
+  reminderModalMessage: null,
+  miniProgramModalAppId: null,
+  articleModal: null,
   toast: null,
 
   setTheme: (theme) => {
@@ -192,11 +254,16 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ sidebarWidth: clamped });
   },
   setActiveNav: (activeNav) => set({ activeNav }),
+  setContactsSubTab: (contactsSubTab) => set({ contactsSubTab }),
+  setMomentsSubView: (momentsSubView) => set({ momentsSubView }),
+  setFavoritesSubView: (favoritesSubView) => set({ favoritesSubView }),
+  setSelectedOfficialAccountId: (selectedOfficialAccountId) => set({ selectedOfficialAccountId }),
   setThreadFilter: (threadFilter) => set({ threadFilter }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
-  setActiveThreadId: (activeThreadId) =>
+  setActiveThreadId: (activeThreadId, highlightMessageId = null) =>
     set({
       activeThreadId,
+      highlightMessageId,
       multiSelectMode: false,
       selectedMessageIds: [],
       threadSearchOpen: false,
@@ -239,6 +306,17 @@ export const useUiStore = create<UiState>((set, get) => ({
   closeRedPacketModal: () => set({ redPacketModal: null }),
   openForwardDialog: (forwardDialogIds) => set({ forwardDialogIds }),
   closeForwardDialog: () => set({ forwardDialogIds: null }),
+  setOmniSearchOpen: (omniSearchOpen) => set({ omniSearchOpen }),
+  setNewChatModalOpen: (newChatModalOpen) => set({ newChatModalOpen }),
+  setStickersPanelOpen: (stickersPanelOpen) => set({ stickersPanelOpen }),
+  setGroupQrRoomId: (groupQrRoomId) => set({ groupQrRoomId }),
+  setGroupNoteModal: (groupNoteModal) => set({ groupNoteModal }),
+  setSendCardModalThreadId: (sendCardModalThreadId) => set({ sendCardModalThreadId }),
+  setSendLocationModalThreadId: (sendLocationModalThreadId) => set({ sendLocationModalThreadId }),
+  setSendShareModalThreadId: (sendShareModalThreadId) => set({ sendShareModalThreadId }),
+  setReminderModalMessage: (reminderModalMessage) => set({ reminderModalMessage }),
+  setMiniProgramModalAppId: (miniProgramModalAppId) => set({ miniProgramModalAppId }),
+  setArticleModal: (articleModal) => set({ articleModal }),
   showToast: (toast) => {
     if (toastTimer) clearTimeout(toastTimer);
     set({ toast });

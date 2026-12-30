@@ -1,11 +1,23 @@
 import { memo } from "react";
-import { Moon, PanelRight, Search, Sun, X } from "lucide-react";
-import type { NativeThread } from "@agent-wechat/shared";
+import { Moon, PanelRight, Phone, Search, Sun, Video, X } from "lucide-react";
+import type { NativeGroupMember, NativeThread } from "@agent-wechat/shared";
+import { useCallStore } from "../calls/call-store.ts";
+import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { isGroupThread } from "../lib/format.ts";
 import { resolveEffectiveMode, useUiStore } from "../store/ui-store.ts";
+import { CallMiniCapsule } from "./CallControls.tsx";
 
-export const ChatHeader = memo(function ChatHeader({ thread, memberCount }: { thread: NativeThread; memberCount?: number }) {
+export const ChatHeader = memo(function ChatHeader({
+  thread,
+  memberCount,
+  members = [],
+}: {
+  thread: NativeThread;
+  memberCount?: number;
+  members?: NativeGroupMember[];
+}) {
+  const { connection, activeAccountId } = useConnection();
   const theme = useUiStore((s) => s.theme);
   const mode = useUiStore((s) => s.mode);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -16,9 +28,36 @@ export const ChatHeader = memo(function ChatHeader({ thread, memberCount }: { th
   const toggleThreadSearch = useUiStore((s) => s.toggleThreadSearch);
   const threadSearchQuery = useUiStore((s) => s.threadSearchQuery);
   const setThreadSearchQuery = useUiStore((s) => s.setThreadSearchQuery);
+  const dialDirect = useCallStore((s) => s.dialDirect);
+  const startConference = useCallStore((s) => s.startConference);
 
   const effectiveMode = resolveEffectiveMode(mode);
   const title = formatEmojiString(thread.displayName || thread.id);
+  const isGroup = isGroupThread(thread);
+
+  const handleStartCall = (callType: "voice" | "video") => {
+    if (!connection || !activeAccountId) return;
+    if (isGroup) {
+      void startConference({
+        client: connection.client,
+        accountId: activeAccountId,
+        connectionId: connection.desktopSession?.id,
+        groupId: thread.id,
+        groupName: title,
+        callType,
+        invitees: members.slice(0, 6).map((m) => m.username),
+      });
+    } else {
+      void dialDirect({
+        client: connection.client,
+        accountId: activeAccountId,
+        connectionId: connection.desktopSession?.id,
+        peerId: thread.id,
+        peerName: title,
+        callType,
+      });
+    }
+  };
 
   return (
     <header className="shrink-0 border-b border-line bg-chat">
@@ -28,6 +67,31 @@ export const ChatHeader = memo(function ChatHeader({ thread, memberCount }: { th
           {isGroupThread(thread) && typeof memberCount === "number" && memberCount > 0 && (
             <span className="tnum shrink-0 text-[12px] text-ink-3">({memberCount})</span>
           )}
+        </div>
+
+        {/* Active Call Mini Capsule (Master UI dark pill) */}
+        <CallMiniCapsule />
+
+        {/* Voice & Video call buttons */}
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="header-voice-call-btn"
+            title={isGroup ? "发起群语音通话" : "发起语音通话"}
+            onClick={() => handleStartCall("voice")}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+          >
+            <Phone className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            data-testid="header-video-call-btn"
+            title={isGroup ? "发起群视频通话" : "发起视频通话"}
+            onClick={() => handleStartCall("video")}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+          >
+            <Video className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Quick theme & light/dark toggle */}

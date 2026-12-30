@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AtSign, FileText, Image as ImageIcon, Paperclip, Send, Smile, X } from "lucide-react";
+import { AtSign, FileText, Image as ImageIcon, Link2, ListChecks, MapPin, Mic, Paperclip, Send, Smile, Square, Sticker, UserRound, X } from "lucide-react";
 import type { NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { WECHAT_EMOJIS } from "../lib/emoji.ts";
@@ -12,7 +12,7 @@ import { useUiStore } from "../store/ui-store.ts";
 type StagedFile = {
   id: string;
   file: File;
-  kind: "image" | "video" | "file";
+  kind: "image" | "video" | "file" | "voice";
   previewUrl?: string;
 };
 
@@ -21,9 +21,10 @@ type MentionEntry = {
   label: string;
 };
 
-function classifyFile(file: File): "image" | "video" | "file" {
+function classifyFile(file: File): "image" | "video" | "file" | "voice" {
   if (file.type.startsWith("image/")) return "image";
   if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("audio/")) return "voice";
   return "file";
 }
 
@@ -32,6 +33,12 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
   const { connection, activeAccountId } = useConnection();
   const queryClient = useQueryClient();
   const showToast = useUiStore((s) => s.showToast);
+  const stickersPanelOpen = useUiStore((s) => s.stickersPanelOpen);
+  const setStickersPanelOpen = useUiStore((s) => s.setStickersPanelOpen);
+  const setGroupNoteModal = useUiStore((s) => s.setGroupNoteModal);
+  const setSendCardModalThreadId = useUiStore((s) => s.setSendCardModalThreadId);
+  const setSendLocationModalThreadId = useUiStore((s) => s.setSendLocationModalThreadId);
+  const setSendShareModalThreadId = useUiStore((s) => s.setSendShareModalThreadId);
 
   // Atomic per-thread selectors so typing ONLY re-renders <ChatComposer>.
   const draft = useComposerStore((s) => s.drafts[thread.id] ?? "");
@@ -46,6 +53,11 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const voiceFileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActiveRef = useRef(false);
 
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recentCodes, setRecentCodes] = useState<string[]>(["[微笑]", "[捂脸]", "[旺柴]", "[强]", "[玫瑰]", "[庆祝]"]);
@@ -53,9 +65,19 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
   const [mentions, setMentions] = useState<MentionEntry[]>([]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [recording, setRecording] = useState(false);
   const [sending, setSending] = useState(false);
 
   const isGroup = isGroupThread(thread);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+    };
+  }, []);
 
   const filteredMembers = useMemo(() => {
     if (!isGroup || mentionQuery === null) return [];
@@ -63,10 +85,10 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
     return groupMembers.filter((m) => (m.displayName || m.username).toLowerCase().includes(q)).slice(0, 12);
   }, [groupMembers, isGroup, mentionQuery]);
 
-  const stageFiles = (files: FileList | File[]) => {
+  const stageFiles = (files: FileList | File[], forceKind?: StagedFile["kind"]) => {
     const incoming = [...files].slice(0, 9);
     const next: StagedFile[] = incoming.map((file) => {
-      const kind = classifyFile(file);
+      const kind = forceKind ?? classifyFile(file);
       return {
         id: crypto.randomUUID(),
         file,
@@ -114,11 +136,68 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
     textareaRef.current?.focus();
   };
 
+  const scheduleTypingIndicator = (active: boolean) => {
+    if (isGroup || !connection || !activeAccountId) return;
+    if (active && !typingActiveRef.current) {
+      typingActiveRef.current = true;
+      void connection.client.setThreadTyping(activeAccountId, thread.id, true).catch(() => {});
+    }
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (active) {
+      typingTimerRef.current = setTimeout(() => {
+        typingActiveRef.current = false;
+        void connection.client.setThreadTyping(activeAccountId, thread.id, false).catch(() => {});
+      }, 4500);
+    } else if (typingActiveRef.current) {
+      typingActiveRef.current = false;
+      void connection.client.setThreadTyping(activeAccountId, thread.id, false).catch(() => {});
+    }
+  };
+
   const handleTextChange = (value: string) => {
     setDraft(thread.id, value);
+    scheduleTypingIndicator(value.length > 0);
     if (isGroup) {
       const match = value.match(/@([^\s@\u2005]{0,24})$/);
       setMentionQuery(match ? match[1] : null);
+    }
+  };
+
+  const handleVoiceToggle = async () => {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      voiceFileInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        for (const track of stream.getTracks()) track.stop();
+        const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size > 0 && connection && activeAccountId) {
+          const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type });
+          stageFiles([file], "voice");
+          showToast("语音已录制，点击发送即可发出");
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      if (!isGroup && connection && activeAccountId) {
+        void connection.client.setThreadTyping(activeAccountId, thread.id, true, { mode: "recording" }).catch(() => {});
+      }
+    } catch {
+      // Fallback to picking an audio file when microphone permission is unavailable
+      voiceFileInputRef.current?.click();
     }
   };
 
@@ -130,6 +209,7 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
 
     setSending(true);
     setEmojiOpen(false);
+    scheduleTypingIndicator(false);
     const activeQuote = quote;
     const activeMentions = mentions.slice();
     clearDraft(thread.id);
@@ -138,7 +218,6 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
     setStagedFiles([]);
 
     try {
-      // 1. Send staged media/files via real upload + sendMedia/sendMediaBatch
       if (filesToSend.length > 0) {
         const uploaded = await Promise.all(
           filesToSend.map(async (item) => ({
@@ -155,7 +234,7 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
             activeAccountId,
             {
               threadId: thread.id,
-              items: uploaded.map((u) => ({ kind: u.item.kind, sourceId: u.source.id })),
+              items: uploaded.map((u) => ({ kind: u.item.kind as "image" | "video", sourceId: u.source.id })),
             },
             `batch-${crypto.randomUUID()}`,
           );
@@ -170,7 +249,7 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
                 standardSourceId: null,
                 thumbnailSourceId: null,
                 playSeconds: null,
-                durationMs: null,
+                durationMs: u.item.kind === "voice" ? 3000 : null,
               },
               `media-${crypto.randomUUID()}`,
             );
@@ -178,7 +257,6 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
         }
       }
 
-      // 2. Send text with optional quote/partial-quote and group mentions
       if (text) {
         const localId = crypto.randomUUID();
         const key = `text-${localId}`;
@@ -215,7 +293,6 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
         }
       }
 
-      // Refresh active thread messages smoothly in case SSE lags.
       void queryClient.invalidateQueries({ queryKey: ["messages", activeAccountId, thread.id] });
       void queryClient.invalidateQueries({ queryKey: ["threads", activeAccountId] });
     } catch (err) {
@@ -276,6 +353,18 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
 
         <button
           type="button"
+          data-testid="stickers-panel-btn"
+          title="自定义表情包与官方表情商店"
+          onClick={() => setStickersPanelOpen(!stickersPanelOpen)}
+          className={`grid h-8 w-8 place-items-center rounded-[8px] transition-colors ${
+            stickersPanelOpen ? "bg-accent-soft text-accent-ink" : "text-ink-2 hover:bg-soft hover:text-ink"
+          }`}
+        >
+          <Sticker className="h-[18px] w-[18px]" />
+        </button>
+
+        <button
+          type="button"
           data-testid="attach-image-btn"
           title="发送图片或视频"
           onClick={() => imageInputRef.current?.click()}
@@ -294,19 +383,74 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
           <Paperclip className="h-[18px] w-[18px]" />
         </button>
 
+        <button
+          type="button"
+          data-testid="voice-record-btn"
+          title={recording ? "停止录音" : "录制语音或选择音频文件"}
+          onClick={() => void handleVoiceToggle()}
+          className={`grid h-8 w-8 place-items-center rounded-[8px] transition-colors ${
+            recording ? "bg-danger/15 text-danger" : "text-ink-2 hover:bg-soft hover:text-ink"
+          }`}
+        >
+          {recording ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-[18px] w-[18px]" />}
+        </button>
+
+        <div className="mx-1 h-4 w-px bg-line" />
+
+        <button
+          type="button"
+          data-testid="send-card-btn"
+          title="发送个人名片"
+          onClick={() => setSendCardModalThreadId(thread.id)}
+          className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+        >
+          <UserRound className="h-[17px] w-[17px]" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="send-location-btn"
+          title="发送位置"
+          onClick={() => setSendLocationModalThreadId(thread.id)}
+          className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+        >
+          <MapPin className="h-[17px] w-[17px]" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="send-share-btn"
+          title="发送链接分享卡片"
+          onClick={() => setSendShareModalThreadId(thread.id)}
+          className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+        >
+          <Link2 className="h-[17px] w-[17px]" />
+        </button>
+
         {isGroup && (
-          <button
-            type="button"
-            title="提及群成员 (@)"
-            onClick={() => {
-              setDraft(thread.id, `${draft}@`);
-              setMentionQuery("");
-              textareaRef.current?.focus();
-            }}
-            className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
-          >
-            <AtSign className="h-[18px] w-[18px]" />
-          </button>
+          <>
+            <button
+              type="button"
+              data-testid="group-note-btn"
+              title="发起群接龙"
+              onClick={() => setGroupNoteModal({ threadId: thread.id })}
+              className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+            >
+              <ListChecks className="h-[17px] w-[17px]" />
+            </button>
+            <button
+              type="button"
+              title="提及群成员 (@)"
+              onClick={() => {
+                setDraft(thread.id, `${draft}@`);
+                setMentionQuery("");
+                textareaRef.current?.focus();
+              }}
+              className="grid h-8 w-8 place-items-center rounded-[8px] text-ink-2 hover:bg-soft hover:text-ink"
+            >
+              <AtSign className="h-[18px] w-[18px]" />
+            </button>
+          </>
         )}
 
         <input
@@ -327,6 +471,16 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
           className="hidden"
           onChange={(e) => {
             if (e.target.files?.length) stageFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={voiceFileInputRef}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) stageFiles(e.target.files, "voice");
             e.target.value = "";
           }}
         />
@@ -360,6 +514,8 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
             >
               {item.previewUrl ? (
                 <img src={item.previewUrl} alt={item.file.name} className="h-5 w-5 rounded-[3px] object-cover" />
+              ) : item.kind === "voice" ? (
+                <Mic className="h-4 w-4 text-accent-ink" />
               ) : (
                 <FileText className="h-4 w-4 text-ink-2" />
               )}
@@ -387,7 +543,9 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
 
       {/* Bottom action bar */}
       <div className="flex shrink-0 items-center justify-between pt-1">
-        <span className="text-[11px] text-ink-3">{dragOver ? "松开以添加附件" : "支持拖拽图片/文件、粘贴截图与 @提及"}</span>
+        <span className="text-[11px] text-ink-3">
+          {recording ? "正在录音… 再次点击麦克风结束" : dragOver ? "松开以添加附件" : "支持拖拽图片/文件、粘贴截图、语音与 @提及"}
+        </span>
         <button
           type="button"
           data-testid="composer-send-btn"

@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState } from "react";
-import { Bookmark, Check, Compass, MessageCircle, Newspaper, Plus, Settings, Users } from "lucide-react";
+import { Bookmark, Check, Compass, MessageCircle, Newspaper, Plus, Settings, UserCircle2, Users } from "lucide-react";
 import { useConnection } from "../lib/connection-context.tsx";
 import { threadBadgeCount } from "../lib/format.ts";
 import { useEntityStore } from "../store/entity-store.ts";
@@ -159,6 +159,19 @@ export const NavRail = memo(function NavRail() {
       </div>
 
       <div className="flex-1" />
+
+      <button
+        type="button"
+        data-testid="nav-me"
+        title="个人资料与状态"
+        aria-label="个人资料与状态"
+        onClick={() => setActiveNav("me")}
+        className={`mb-1 grid h-10 w-10 place-items-center rounded-[9px] transition-colors ${
+          activeNav === "me" ? "text-[var(--rail-on)]" : "text-[var(--rail-ico)] hover:bg-side-hover hover:text-ink"
+        }`}
+      >
+        <UserCircle2 className="h-[20px] w-[20px]" strokeWidth={activeNav === "me" ? 2 : 1.65} />
+      </button>
 
       <button
         type="button"

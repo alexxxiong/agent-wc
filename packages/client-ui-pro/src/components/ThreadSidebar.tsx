@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, BellOff, ChevronLeft, MailOpen, Pin, Search, Volume2, X } from "lucide-react";
+import { Archive, BellOff, ChevronLeft, MailOpen, Pin, Plus, Search, Volume2, X } from "lucide-react";
 import type { NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
@@ -100,6 +100,8 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
   const flashThreadId = useUiStore((s) => s.flashThreadId);
   const showMinimized = useUiStore((s) => s.showMinimized);
   const setShowMinimized = useUiStore((s) => s.setShowMinimized);
+  const setOmniSearchOpen = useUiStore((s) => s.setOmniSearchOpen);
+  const setNewChatModalOpen = useUiStore((s) => s.setNewChatModalOpen);
   const showToast = useUiStore((s) => s.showToast);
 
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -293,21 +295,42 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
             <ChevronLeft className="h-4 w-4" /> 折叠群聊 ({foldedThreads.length})
           </button>
         ) : (
-          <div className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <input
-              data-testid="thread-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索会话"
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-3 focus:outline-none"
-            />
-            {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery("")} className="text-ink-3 hover:text-ink">
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+          <>
+            <div className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <input
+                data-testid="thread-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索会话"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-3 focus:outline-none"
+              />
+              {searchQuery ? (
+                <button type="button" onClick={() => setSearchQuery("")} className="text-ink-3 hover:text-ink">
+                  <X className="h-3 w-3" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="open-omnisearch-btn"
+                  title="打开全局搜索 (⌘K)"
+                  onClick={() => setOmniSearchOpen(true)}
+                  className="shrink-0 rounded bg-soft px-1 text-[11px] text-ink-3 hover:text-ink"
+                >
+                  ⌘K
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              data-testid="new-chat-btn"
+              title="发起群聊 / 新对话"
+              onClick={() => setNewChatModalOpen(true)}
+              className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] bg-field text-ink-2 hover:bg-soft hover:text-ink"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </>
         )}
       </div>
 

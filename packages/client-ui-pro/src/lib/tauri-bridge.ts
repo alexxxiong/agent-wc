@@ -308,3 +308,120 @@ export async function openExternalUrl(url: string): Promise<void> {
     window.open(url, "_blank", "noopener,noreferrer");
   }
 }
+
+export async function desktopKeepLocalHub(keep: boolean): Promise<DesktopSettings> {
+  return invoke<DesktopSettings>("desktop_keep_local_hub", { keep });
+}
+
+export async function desktopStopLeftoverHub(): Promise<void> {
+  await invoke("desktop_stop_leftover_hub");
+}
+
+export async function desktopCancelLocalStart(): Promise<void> {
+  await invoke("desktop_cancel_local_start");
+}
+
+export async function desktopForgetHub(id: string): Promise<DesktopSettings> {
+  return invoke<DesktopSettings>("desktop_forget", { id });
+}
+
+export async function desktopInstallCli(): Promise<string> {
+  return invoke<string>("desktop_install_cli");
+}
+
+export async function desktopQuit(): Promise<void> {
+  await invoke("desktop_quit");
+}
+
+export async function desktopNotificationsEnabled(enabled: boolean): Promise<DesktopSettings> {
+  return invoke<DesktopSettings>("notifications_enabled", { enabled });
+}
+
+export async function desktopNotificationSoundEnabled(enabled: boolean): Promise<DesktopSettings> {
+  return invoke<DesktopSettings>("notifications_sound_enabled", { enabled });
+}
+
+export async function desktopCopyToken(token: string): Promise<void> {
+  if (isDesktop) {
+    await invoke("desktop_copy_token", { token });
+  } else {
+    await navigator.clipboard?.writeText(token);
+  }
+}
+
+export async function desktopSaveTokenFile(token: string, suggestedName?: string): Promise<boolean> {
+  if (isDesktop) {
+    return invoke<boolean>("desktop_save_token_file", { token, suggestedName });
+  }
+  const blob = new Blob([`${token}\n`], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = suggestedName || "agent-wechat-token.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return true;
+}
+
+export async function desktopRevealHubKey(id: string): Promise<string> {
+  return invoke<string>("desktop_reveal", { id });
+}
+
+export async function desktopCopyHubKey(id: string): Promise<void> {
+  await invoke("desktop_copy_key", { id });
+}
+
+export async function desktopExportHubKey(id: string): Promise<boolean> {
+  return invoke<boolean>("desktop_export_key", { id });
+}
+
+export type DesktopUpdateStatus = {
+  currentVersion: string;
+  availableVersion: string | null;
+  checking: boolean;
+  installing: boolean;
+  autoCheck: boolean;
+  error: string | null;
+};
+
+export async function desktopUpdatesStatus(): Promise<DesktopUpdateStatus | null> {
+  if (!isDesktop) return null;
+  try {
+    return await invoke<DesktopUpdateStatus>("updates_status");
+  } catch {
+    return null;
+  }
+}
+
+export async function desktopUpdatesCheck(): Promise<DesktopUpdateStatus | null> {
+  if (!isDesktop) return null;
+  return invoke<DesktopUpdateStatus>("updates_check");
+}
+
+export async function desktopUpdatesInstall(): Promise<void> {
+  if (!isDesktop) return;
+  await invoke("updates_install");
+}
+
+export async function desktopUpdatesPreferences(autoCheck: boolean): Promise<DesktopUpdateStatus | null> {
+  if (!isDesktop) return null;
+  return invoke<DesktopUpdateStatus>("updates_preferences", { autoCheck });
+}
+
+export async function desktopAutostartEnabled(): Promise<boolean> {
+  if (!isDesktop) return false;
+  try {
+    return await invoke<boolean>("plugin:autostart|is_enabled");
+  } catch {
+    return false;
+  }
+}
+
+export async function desktopSetAutostart(enabled: boolean): Promise<void> {
+  if (!isDesktop) return;
+  await invoke(enabled ? "plugin:autostart|enable" : "plugin:autostart|disable");
+}
+
+export async function desktopSetLanguage(language: string): Promise<void> {
+  if (!isDesktop) return;
+  await invoke("desktop_language", { language });
+}

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Copy, Download, Forward, Languages, Loader2, Quote, RotateCcw, Star, X } from "lucide-react";
+import { Bell, CheckSquare, Copy, Download, Forward, Hand, Languages, Loader2, Pin, Quote, RotateCcw, Star, X } from "lucide-react";
 import { isFavoritableMessage, isNativeTombstone, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativePage, type NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatMessageTimestamp, isGroupThread, isSameDayMinuteGap } from "../lib/format.ts";
@@ -38,6 +38,7 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
   const toggleSelectMessage = useUiStore((s) => s.toggleSelectMessage);
   const openLightbox = useUiStore((s) => s.openLightbox);
   const openForwardDialog = useUiStore((s) => s.openForwardDialog);
+  const setReminderModalMessage = useUiStore((s) => s.setReminderModalMessage);
   const showToast = useUiStore((s) => s.showToast);
 
   const contactsById = useEntityStore((s) => s.contactsById);
@@ -252,6 +253,63 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
     }
   };
 
+  const handleClearTranslation = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId) return;
+    try {
+      await connection.client.clearMessageTranslation(activeAccountId, msg.id);
+      patchSingleMessage({ ...msg, translation: undefined });
+      showToast("已隐藏翻译");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "清除翻译失败");
+    }
+  };
+
+  const handlePinGroupMessage = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId) return;
+    try {
+      await connection.client.pinGroupMessage(activeAccountId, thread.id, msg.id);
+      void queryClient.invalidateQueries({ queryKey: ["group-pins", activeAccountId, thread.id] });
+      showToast("已置顶到群顶部");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "置顶消息失败");
+    }
+  };
+
+  const handlePatFromMenu = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId || !msg.senderId) return;
+    try {
+      await connection.client.sendPat(
+        activeAccountId,
+        { kind: "pat", threadId: thread.id, userId: msg.senderId, referenceMessageId: msg.id },
+        `pat-${crypto.randomUUID()}`,
+      );
+      showToast(`已拍了拍 ${resolveSender(msg)}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "拍一拍失败");
+    }
+  };
+
+  const handleBatchFavorite = async () => {
+    if (!connection || !activeAccountId || !selectedMessageIds.length) return;
+    const favTargets = messages.filter((m) => selectedMessageIds.includes(m.id) && isFavoritableMessage(m));
+    if (!favTargets.length) {
+      showToast("所选消息中没有可收藏的项目");
+      return;
+    }
+    try {
+      for (const m of favTargets) {
+        await connection.client.addFavorite(activeAccountId, { messageId: m.id });
+      }
+      showToast(`已批量收藏 ${favTargets.length} 条消息`);
+      exitMultiSelect();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "批量收藏失败");
+    }
+  };
+
   const handleRecall = async (msg: NativeMessage) => {
     setMenu(null);
     if (!connection || !activeAccountId || !msg.serverId) {
@@ -396,6 +454,14 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
             <button
               type="button"
               disabled={!selectedMessageIds.length}
+              onClick={() => void handleBatchFavorite()}
+              className="flex h-8 items-center gap-1.5 rounded-[7px] bg-soft px-3 text-[12px] font-medium text-ink hover:bg-side-hover disabled:opacity-40"
+            >
+              <Star className="h-3.5 w-3.5" /> 批量收藏
+            </button>
+            <button
+              type="button"
+              disabled={!selectedMessageIds.length}
               onClick={() => void handleBatchDownload()}
               className="flex h-8 items-center gap-1.5 rounded-[7px] bg-soft px-3 text-[12px] font-medium text-ink hover:bg-side-hover disabled:opacity-40"
             >
@@ -472,10 +538,39 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
             {menu.message.type === WECHAT_MESSAGE_TYPE.TEXT && (
               <button
                 type="button"
-                onClick={() => void handleTranslate(menu.message)}
+                onClick={() => void (menu.message.translation?.text ? handleClearTranslation(menu.message) : handleTranslate(menu.message))}
                 className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
               >
-                <Languages className="h-3.5 w-3.5 text-ink-2" /> 翻译
+                <Languages className="h-3.5 w-3.5 text-ink-2" /> {menu.message.translation?.text ? "隐藏翻译" : "翻译"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = menu.message;
+                setMenu(null);
+                setReminderModalMessage(target);
+              }}
+              className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+            >
+              <Bell className="h-3.5 w-3.5 text-ink-2" /> 提醒
+            </button>
+            {isGroup && (
+              <button
+                type="button"
+                onClick={() => void handlePinGroupMessage(menu.message)}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+              >
+                <Pin className="h-3.5 w-3.5 text-ink-2" /> 群置顶消息
+              </button>
+            )}
+            {menu.message.senderId && (
+              <button
+                type="button"
+                onClick={() => void handlePatFromMenu(menu.message)}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+              >
+                <Hand className="h-3.5 w-3.5 text-ink-2" /> 拍一拍对方
               </button>
             )}
             <button
