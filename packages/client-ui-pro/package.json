@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host 127.0.0.1 --port 4178",
-    "parity": "node scripts/check-pro-parity.mjs"
+    "parity": "node scripts/check-pro-parity.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@agent-wechat/shared": "workspace:*",
