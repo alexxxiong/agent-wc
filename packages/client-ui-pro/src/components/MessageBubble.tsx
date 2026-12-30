@@ -3,7 +3,7 @@ import { ArrowLeftRight, ChevronRight, Download, FileText, Gift, Languages, Link
 import { isPatMessage, isSystemMessageType, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
-import { formatFileSize } from "../lib/format.ts";
+import { formatFileSize, localizeCallOutcome, localizeChatHistoryKind, localizeMessageSummary, localizePreviewText } from "../lib/format.ts";
 import { buildMessageImagePath, resolveDirectMediaUrl, resolveImageSrc, resolveStreamableAssetUrl } from "../lib/media-url.ts";
 import { isDesktop, openExternalUrl, saveDesktopDownload } from "../lib/tauri-bridge.ts";
 import { useComposerStore } from "../store/composer-store.ts";
@@ -222,7 +222,7 @@ function VoiceBubble({ message, outgoing }: { message: NativeMessage; outgoing: 
               <span key={i} style={{ height: h }} className={`w-[2px] rounded-full bg-current opacity-75 ${playing ? "animate-pulse" : ""}`} />
             ))}
           </span>
-          <span className="tnum text-[12px] opacity-80">{message.body || "语音"}</span>
+          <span className="tnum text-[12px] opacity-80">{localizePreviewText(message.body) || "语音"}</span>
         </button>
         {!localTranscript && (
           <button
@@ -250,7 +250,8 @@ function FileCard({ message }: { message: NativeMessage }) {
   const showToast = useUiStore((s) => s.showToast);
   const [downloading, setDownloading] = useState(false);
 
-  const filename = (message.summary?.kind === "file_upload" && message.summary.filename) || message.body?.replace(/^\[文件\]\s*/, "") || "未命名文件";
+  const filename =
+    (message.summary?.kind === "file_upload" && message.summary.filename) || message.body?.replace(/^\[(文件|File|File uploading)\]\s*/i, "") || "未命名文件";
   const ext = filename.includes(".") ? filename.split(".").pop()?.slice(0, 4).toUpperCase() : "FILE";
 
   const handleDownload = async () => {
@@ -367,7 +368,8 @@ export const MessageBubble = memo(function MessageBubble({
 
   // 1. Recalled message notice with one-click "重新编辑"
   if (message.recall) {
-    const notice = message.recall.replacementText || (outgoing ? "你撤回了一条消息" : `${senderName}撤回了一条消息`);
+    const rawNotice = message.recall.replacementText;
+    const notice = rawNotice ? localizePreviewText(rawNotice) : outgoing ? "你撤回了一条消息" : `${senderName}撤回了一条消息`;
     return (
       <div data-testid={`recalled-msg-${message.id}`} className="my-3 text-center text-[12px] text-ink-3">
         <span>{notice}</span>
@@ -389,7 +391,7 @@ export const MessageBubble = memo(function MessageBubble({
   if (isPatMessage(message) || isSystemMessageType(message.type)) {
     return (
       <div className="my-3 text-center text-[12px] text-ink-3">
-        <EmojiText text={message.body || "系统消息"} />
+        <EmojiText text={localizePreviewText(message.body) || "系统消息"} />
       </div>
     );
   }
@@ -414,7 +416,7 @@ export const MessageBubble = memo(function MessageBubble({
               {history.items.slice(0, 4).map((item) => (
                 <div key={item.id} className="truncate">
                   {item.senderName ? `${item.senderName}: ` : ""}
-                  {formatEmojiString(item.text || item.title || `[${item.kind}]`)}
+                  {formatEmojiString(localizePreviewText(item.text || item.title) || localizeChatHistoryKind(item.kind))}
                 </div>
               ))}
               {history.items.length === 0 && <div>点击查看合并转发记录</div>}
@@ -610,8 +612,37 @@ export const MessageBubble = memo(function MessageBubble({
       );
     }
 
+    // Call summary bubble
+    if (message.summary?.kind === "call") {
+      const mediaLabel = message.summary.media === "video" ? "视频通话" : message.summary.media === "voice" ? "语音通话" : "通话";
+      const outcomeText = localizeCallOutcome(message.summary);
+      return (
+        <div className={`pro-bubble select-text ${outgoing ? "pro-bubble-out" : "pro-bubble-in"}`}>
+          <span className="font-medium">[{mediaLabel}]</span> {outcomeText}
+        </div>
+      );
+    }
+
+    // Template notification / Official Account articles / Note / Split bill / Group announcement
+    if (
+      message.summary &&
+      (message.summary.kind === "template_notification" ||
+        message.summary.kind === "official_account_articles" ||
+        message.summary.kind === "note" ||
+        message.summary.kind === "split_bill" ||
+        message.summary.kind === "location_sharing" ||
+        message.summary.kind === "group_announcement")
+    ) {
+      const localized = message.body ? localizePreviewText(message.body) : localizeMessageSummary(message.summary, message.direction);
+      return (
+        <div className={`pro-bubble select-text ${outgoing ? "pro-bubble-out" : "pro-bubble-in"}`}>
+          <EmojiText text={localized} />
+        </div>
+      );
+    }
+
     // Default: Text / Quote reply / Sticker fallback
-    const bodyText = message.body || (message.type === WECHAT_MESSAGE_TYPE.STICKER ? "[动画表情]" : "[暂未支持的消息类型]");
+    const bodyText = localizePreviewText(message.body) || (message.type === WECHAT_MESSAGE_TYPE.STICKER ? "[动画表情]" : "[暂不支持的消息]");
     return (
       <div className={`pro-bubble select-text ${outgoing ? "pro-bubble-out" : "pro-bubble-in"}`}>
         <EmojiText text={bodyText} />
@@ -641,7 +672,15 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       <div onDoubleClick={() => void handlePatAvatar()} title="双击头像拍一拍" className="cursor-pointer">
-        <ProAvatar accountId={message.accountId} username={message.senderId} name={senderName} size={36} radius={6} isOwn={outgoing} />
+        <ProAvatar
+          accountId={message.accountId}
+          username={message.senderId}
+          roomId={showSenderName ? message.threadId : undefined}
+          name={senderName}
+          size={36}
+          radius={6}
+          isOwn={outgoing}
+        />
       </div>
 
       <div className={`flex min-w-0 max-w-[min(560px,68%)] flex-col gap-1 ${outgoing ? "items-end" : "items-start"}`}>
@@ -655,7 +694,7 @@ export const MessageBubble = memo(function MessageBubble({
             {message.quote.partial && <span className="shrink-0 rounded-[4px] bg-accent-soft px-1 text-[11px] leading-[16px] text-accent-ink">部分引用</span>}
             <span className="line-clamp-2">
               {message.quote.senderName ? `${message.quote.senderName}: ` : ""}
-              {formatEmojiString(message.quote.partial?.text || message.quote.embeddedText || "[消息]")}
+              {formatEmojiString(localizePreviewText(message.quote.partial?.text || message.quote.embeddedText) || "[消息]")}
             </span>
           </div>
         )}

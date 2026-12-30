@@ -1,9 +1,13 @@
-import { memo, useEffect, useState } from "react";
-import type { NativeThreadAvatarMember } from "@agent-wechat/shared";
+import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { NativeApiError, type NativeThreadAvatarMember } from "@agent-wechat/shared";
+import { avatarKey, avatarRefreshManager, ownAvatarKey, scheduleOwnAvatarRetry } from "../lib/avatar-runtime.ts";
 import { parseEmojiSegments } from "../lib/emoji.ts";
 import { avatarColor, avatarInitials } from "../lib/format.ts";
-import { buildAvatarPath, resolveDirectMediaUrl, resolveImageSrc } from "../lib/media-url.ts";
+import { buildAvatarPath, buildOwnAvatarPath, resolveDirectMediaUrl, resolveImageSrc } from "../lib/media-url.ts";
 import { useConnection } from "../lib/connection-context.tsx";
+
+const NOOP_SUBSCRIBE = () => () => {};
+const ZERO_REV = () => 0;
 
 export const EmojiText = memo(function EmojiText({ text, className }: { text: string; className?: string }) {
   const segments = parseEmojiSegments(text);
@@ -25,6 +29,7 @@ export const EmojiText = memo(function EmojiText({ text, className }: { text: st
 export const ProAvatar = memo(function ProAvatar({
   accountId,
   username,
+  roomId,
   name,
   size = 40,
   radius = 6,
@@ -33,16 +38,23 @@ export const ProAvatar = memo(function ProAvatar({
 }: {
   accountId: string | null;
   username?: string | null;
+  roomId?: string | null;
   name?: string | null;
   size?: number;
   radius?: number;
   isOwn?: boolean;
   className?: string;
 }) {
-  const { connection } = useConnection();
-  const hubPath = accountId && username ? buildAvatarPath(accountId, username) : null;
+  const { connection, activeAccount } = useConnection();
+  const effectiveUsername = username || (isOwn && accountId === activeAccount?.id ? activeAccount?.username : null) || null;
 
-  const directUrl = connection && hubPath ? resolveDirectMediaUrl(connection.mediaContext, hubPath) : null;
+  const subKey = accountId ? (isOwn ? ownAvatarKey(accountId) : effectiveUsername ? avatarKey(accountId, effectiveUsername) : null) : null;
+  const subscribe = useCallback((listener: () => void) => (subKey ? avatarRefreshManager.subscribe(subKey, listener) : NOOP_SUBSCRIBE()), [subKey]);
+  const rev = useSyncExternalStore(subscribe, subKey ? () => avatarRefreshManager.getRevision(subKey) : ZERO_REV);
+
+  const hubPath = accountId ? (isOwn ? buildOwnAvatarPath(accountId) : effectiveUsername ? buildAvatarPath(accountId, effectiveUsername) : null) : null;
+  const directUrl = connection && hubPath ? resolveDirectMediaUrl(connection.mediaContext, hubPath, rev) : null;
+
   const [src, setSrc] = useState<string | null>(directUrl);
   const [failed, setFailed] = useState(false);
 
@@ -52,25 +64,68 @@ export const ProAvatar = memo(function ProAvatar({
       setSrc(directUrl);
       return;
     }
-    if (!connection || !accountId || !hubPath || !username) {
+    if (!connection || !accountId || !hubPath) {
+      setSrc(null);
+      return;
+    }
+    if (!isOwn && !effectiveUsername) {
       setSrc(null);
       return;
     }
     let cancelled = false;
-    const cacheKey = `avatar:${accountId}:${username}`;
-    void resolveImageSrc(connection.mediaContext, cacheKey, hubPath, () => connection.client.avatar(accountId, username)).then((url) => {
-      if (!cancelled) setSrc(url);
+    let lastError: unknown = null;
+    const cacheKey = isOwn ? `own-avatar:${accountId}` : `avatar:${accountId}:${effectiveUsername}`;
+    const fetcher = isOwn ? () => connection.client.ownAvatar(accountId) : () => connection.client.avatar(accountId, effectiveUsername!);
+    void resolveImageSrc(connection.mediaContext, cacheKey, hubPath, fetcher, {
+      rev,
+      onError: (err) => {
+        lastError = err;
+      },
+    }).then((url) => {
+      if (cancelled) return;
+      if (url) {
+        setSrc(url);
+        return;
+      }
+      setSrc(null);
+      if (isOwn) {
+        // Retry transient startup lock/5xx errors on `/profile/avatar`, but never spin on `own_avatar_not_set`.
+        const permanentMissing = lastError instanceof NativeApiError && lastError.code === "own_avatar_not_set";
+        if (!permanentMissing) {
+          scheduleOwnAvatarRetry(accountId);
+        }
+        return;
+      }
+      // On fresh/standalone native profiles, GET /avatars/{id} returns 404 media_not_cached
+      // until POST /avatars/{id}/refresh downloads and caches the contact's real avatar.
+      if (effectiveUsername) {
+        void avatarRefreshManager.requestRefresh(connection.client, accountId, effectiveUsername, roomId ?? undefined);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [accountId, connection, directUrl, hubPath, username]);
+  }, [accountId, connection, directUrl, effectiveUsername, hubPath, isOwn, rev, roomId]);
 
-  const bg = avatarColor(username || name || "wechat");
-  const initials = avatarInitials(name, username ?? undefined);
+  const handleImgError = useCallback(() => {
+    setFailed(true);
+    if (!connection || !accountId) return;
+    if (isOwn) {
+      scheduleOwnAvatarRetry(accountId);
+      return;
+    }
+    if (effectiveUsername) {
+      void avatarRefreshManager.requestRefresh(connection.client, accountId, effectiveUsername, roomId ?? undefined);
+    }
+  }, [accountId, connection, effectiveUsername, isOwn, roomId]);
+
+  const bg = avatarColor(effectiveUsername || name || "wechat");
+  const initials = avatarInitials(name, effectiveUsername ?? undefined);
 
   return (
     <span
+      data-testid={effectiveUsername ? `avatar-${effectiveUsername}` : isOwn ? "avatar-own" : undefined}
+      data-avatar-own={isOwn ? "true" : undefined}
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden select-none font-medium text-white ${className}`}
       style={{
         width: size,
@@ -83,11 +138,11 @@ export const ProAvatar = memo(function ProAvatar({
       {src && !failed ? (
         <img
           src={src}
-          alt={name || username || "avatar"}
+          alt={name || effectiveUsername || "avatar"}
           loading="lazy"
           decoding="async"
           className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
+          onError={handleImgError}
         />
       ) : (
         initials
@@ -125,7 +180,7 @@ export const GroupAvatar = memo(function GroupAvatar({
       }}
     >
       {tiles.map((member) => (
-        <ProAvatar key={member.id} accountId={accountId} username={member.id} name={member.displayName} size={tileSize} radius={2} />
+        <ProAvatar key={member.id} accountId={accountId} username={member.id} roomId={groupId} name={member.displayName} size={tileSize} radius={2} />
       ))}
     </span>
   );

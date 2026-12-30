@@ -278,8 +278,9 @@ fn validate_proxy_read_path(path: &str) -> std::result::Result<ImageCachePolicy,
 }
 
 /// Parse `/<token>/v1/accounts/...?connectionId=...`, verifying the
-/// per-launch token in constant time, stripping `connectionId`, and validating
-/// the remaining hub path against `validate_proxy_read_path`.
+/// per-launch token in constant time, stripping `connectionId` and optional
+/// client cache-buster `rev`, and validating the remaining hub path against
+/// `validate_proxy_read_path`.
 fn parse_proxy_request(
     uri: &Uri,
     expected_token: &str,
@@ -296,6 +297,7 @@ fn parse_proxy_request(
     }
     let query = uri.query().ok_or(StatusCode::BAD_REQUEST)?;
     let mut connection_id: Option<String> = None;
+    let mut saw_rev = false;
     let mut forwarded_query: Vec<&str> = Vec::new();
     for pair in query.split('&') {
         let Some((key, value)) = pair.split_once('=') else {
@@ -312,6 +314,15 @@ fn parse_proxy_request(
                 return Err(StatusCode::BAD_REQUEST);
             }
             connection_id = Some(value.to_owned());
+        } else if key == "rev" {
+            if saw_rev
+                || value.is_empty()
+                || value.len() > 32
+                || !value.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            saw_rev = true;
         } else {
             forwarded_query.push(pair);
         }
@@ -685,6 +696,9 @@ mod tests {
             format!("/{tok}/v1/accounts/one/media/../x/content?connectionId=local"),
             format!("/{tok}/v1/accounts/one/moments/123/media/64/content?connectionId=local"),
             format!("/{tok}/v1/accounts/one/media/a/content?connectionId=local&ticket=abc"),
+            format!("/{tok}/v1/accounts/one/avatars/wxid_a?connectionId=local&rev="),
+            format!("/{tok}/v1/accounts/one/avatars/wxid_a?connectionId=local&rev=1&rev=2"),
+            format!("/{tok}/v1/accounts/one/avatars/wxid_a?connectionId=local&rev=../bad"),
         ] {
             let uri: Uri = bad.parse().unwrap();
             assert_eq!(
@@ -693,6 +707,33 @@ mod tests {
                 "{bad}"
             );
         }
+
+        let ok_avatar: Uri = format!(
+            "/{tok}/v1/accounts/one/avatars/52883869110%40chatroom?connectionId=local&rev=3"
+        )
+        .parse()
+        .unwrap();
+        assert_eq!(
+            parse_proxy_request(&ok_avatar, &tok).unwrap(),
+            ParsedProxyRequest {
+                connection_id: "local".into(),
+                hub_path: "/v1/accounts/one/avatars/52883869110%40chatroom".into(),
+                cache_policy: ImageCachePolicy::Avatar,
+            }
+        );
+
+        let ok_own_avatar: Uri =
+            format!("/{tok}/v1/accounts/one/profile/avatar?connectionId=local&rev=1")
+                .parse()
+                .unwrap();
+        assert_eq!(
+            parse_proxy_request(&ok_own_avatar, &tok).unwrap(),
+            ParsedProxyRequest {
+                connection_id: "local".into(),
+                hub_path: "/v1/accounts/one/profile/avatar".into(),
+                cache_policy: ImageCachePolicy::Avatar,
+            }
+        );
     }
 
     #[test]
@@ -994,9 +1035,7 @@ mod tests {
             format!("/{tok}/v1/accounts/one/profile/qr-code?connectionId=local"),
             // Invalid query params on image/avatar routes.
             format!("/{tok}/v1/accounts/one/avatars/wxid_alice?refresh=1&connectionId=local"),
-            format!(
-                "/{tok}/v1/accounts/one/messages/msg_1/image?quality=evil&connectionId=local"
-            ),
+            format!("/{tok}/v1/accounts/one/messages/msg_1/image?quality=evil&connectionId=local"),
             // Path traversal attempts.
             format!("/{tok}/v1/accounts/one/avatars/../sends?connectionId=local"),
             format!("/{tok}/v1/accounts/one/avatars/%2e%2e/sends?connectionId=local"),
@@ -1061,7 +1100,10 @@ mod tests {
         assert_eq!(get.headers()["content-type"], "image/png");
         assert_eq!(get.headers()["etag"], "\"av-1\"");
         assert_eq!(get.headers()["cache-control"], "private, max-age=300");
-        assert_eq!(get.bytes().await.unwrap().as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
+        assert_eq!(
+            get.bytes().await.unwrap().as_ref(),
+            &[0x89, 0x50, 0x4E, 0x47]
+        );
 
         server_cancel.cancel();
     }

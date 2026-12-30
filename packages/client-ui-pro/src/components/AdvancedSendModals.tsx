@@ -193,7 +193,7 @@ export function SendContactCardDialog() {
             }`}
           >
             <span>我的个人名片</span>
-            <span className="text-[11px] text-ink-3">self</span>
+            <span className="text-[11px] text-ink-3">本人</span>
           </button>
           {list.slice(0, 80).map((c) => (
             <button

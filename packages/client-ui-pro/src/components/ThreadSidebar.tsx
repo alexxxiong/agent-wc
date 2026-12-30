@@ -5,7 +5,15 @@ import { Archive, BellOff, ChevronLeft, MailOpen, Pin, Plus, Search, Volume2, X 
 import type { NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
-import { formatShortTime, isGroupThread, isOfficialThread, sortThreads, threadBadgeCount } from "../lib/format.ts";
+import {
+  formatShortTime,
+  formatThreadLastMessageText,
+  isGroupThread,
+  isOfficialThread,
+  shouldShowGroupPreviewSender,
+  sortThreads,
+  threadBadgeCount,
+} from "../lib/format.ts";
 import { recordThreadSwitchDuration, usePerfRender } from "../lib/perf-monitor.ts";
 import { threadReadManager } from "../lib/read-state-manager.ts";
 import { createReadStateCacheAdapter, isThreadCurrentlySeen } from "../lib/read-state-runtime.ts";
@@ -39,8 +47,10 @@ const ThreadRow = memo(function ThreadRow({
   const hasDraft = useComposerStore((s) => Boolean(s.hasDraftByThread[thread.id]));
   const badge = threadBadgeCount(thread);
   const title = thread.displayName || thread.id;
-  const preview = thread.lastMessage?.text ? formatEmojiString(thread.lastMessage.text) : "";
+  const previewText = formatThreadLastMessageText(thread.lastMessage);
+  const preview = previewText ? formatEmojiString(previewText) : "";
   const timeText = formatShortTime(thread.lastMessage?.createdAt);
+  const showSender = shouldShowGroupPreviewSender(thread);
 
   return (
     <button
@@ -84,7 +94,7 @@ const ThreadRow = memo(function ThreadRow({
         <div className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-[18px] text-ink-2">
           <span className="min-w-0 flex-1 truncate">
             {hasDraft && <span className="mr-1 font-medium text-[#e5484d]">[草稿]</span>}
-            {thread.lastMessage?.senderName && isGroupThread(thread) && !hasDraft ? `${thread.lastMessage.senderName}: ${preview}` : preview || "暂无消息"}
+            {showSender && !hasDraft ? `${thread.lastMessage?.senderName}: ${preview}` : preview || "暂无消息"}
           </span>
           {thread.muted && <BellOff className="h-3 w-3 shrink-0 text-ink-3" />}
           {thread.pinned && <Pin className="h-3 w-3 shrink-0 text-ink-3" />}
@@ -364,22 +374,23 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
         )}
       </div>
 
-      {/* Segmented filter tabs */}
+      {/* Segmented filter tabs — guaranteed single-line across 240px–380px */}
       {!showMinimized && (
-        <div className="flex shrink-0 gap-0.5 px-3 pb-2">
+        <div data-testid="thread-filter-bar" className="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto px-2 pb-2">
           {filterTabs.map((tab) => {
             const active = threadFilter === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
+                data-testid={`thread-filter-${tab.id}`}
                 onClick={() => setThreadFilter(tab.id)}
-                className={`flex h-6 items-center gap-1 rounded-[6px] px-2 text-[12px] transition-colors ${
+                className={`inline-flex h-[26px] shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-[6px] px-1.5 text-[11px] leading-none transition-colors ${
                   active ? "bg-panel font-medium text-ink shadow-[0_0_0_0.5px_var(--line-2),0_1px_2px_rgba(0,0,0,0.05)]" : "text-ink-2 hover:bg-side-hover"
                 }`}
               >
-                <span>{tab.label}</span>
-                <span className="tnum text-[11px] text-ink-3">{tab.count}</span>
+                <span className="whitespace-nowrap">{tab.label}</span>
+                <span className="tnum whitespace-nowrap text-[10px] text-ink-3">{tab.count}</span>
               </button>
             );
           })}

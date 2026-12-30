@@ -60,6 +60,15 @@ export function clearMediaObjectUrls(): void {
   failedCache.clear();
 }
 
+export function clearMediaCacheEntry(cacheKey: string): void {
+  const existing = objectUrlCache.get(cacheKey);
+  if (existing) {
+    URL.revokeObjectURL(existing.url);
+    objectUrlCache.delete(cacheKey);
+  }
+  failedCache.delete(cacheKey);
+}
+
 export function buildAvatarPath(accountId: string, username: string): string {
   return `/v1/accounts/${encodeURIComponent(accountId)}/avatars/${encodeURIComponent(username)}`;
 }
@@ -80,8 +89,8 @@ export function buildAssetContentPath(accountId: string, assetId: string, repres
  * Returns a direct loopback `media_stream` URL when running in Tauri desktop,
  * bypassing IPC chunking, Blob copies, and IndexedDB thrashing.
  */
-export function resolveDirectMediaUrl(ctx: MediaLinkContext, hubPath: string): string | null {
-  return tryDesktopProxyUrl(ctx.desktopConnectionId, hubPath, ctx.mediaStreamBaseUrl);
+export function resolveDirectMediaUrl(ctx: MediaLinkContext, hubPath: string, rev?: number): string | null {
+  return tryDesktopProxyUrl(ctx.desktopConnectionId, hubPath, ctx.mediaStreamBaseUrl, rev);
 }
 
 /**
@@ -94,8 +103,9 @@ export async function resolveImageSrc(
   cacheKey: string,
   hubPath: string,
   fetcher: () => Promise<{ bytes: Uint8Array; contentType: string }>,
+  options?: { rev?: number; onError?: (error: unknown) => void },
 ): Promise<string | null> {
-  const direct = resolveDirectMediaUrl(ctx, hubPath);
+  const direct = resolveDirectMediaUrl(ctx, hubPath, options?.rev);
   if (direct) return direct;
 
   const cached = objectUrlCache.get(cacheKey);
@@ -123,8 +133,9 @@ export async function resolveImageSrc(
       objectUrlCache.set(cacheKey, { url, touched: Date.now() });
       evictIfNeeded();
       return url;
-    } catch {
+    } catch (error) {
       failedCache.set(cacheKey, Date.now());
+      options?.onError?.(error);
       return null;
     } finally {
       releaseSlot();

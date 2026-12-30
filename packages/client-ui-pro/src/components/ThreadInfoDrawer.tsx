@@ -613,7 +613,14 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
                     >
                       <div className="flex h-[44px] items-center gap-2 rounded-[7px] px-1.5 hover:bg-soft-2">
                         <button type="button" onClick={() => void handleInspectMember(m)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                          <ProAvatar accountId={activeAccountId} username={m.username} name={m.displayName} size={30} radius={5} />
+                          <ProAvatar
+                            accountId={activeAccountId}
+                            username={m.username}
+                            roomId={isGroup ? thread.id : undefined}
+                            name={m.displayName}
+                            size={30}
+                            radius={5}
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[12px] font-medium text-ink">{m.displayName || m.username}</div>
                             <div className="truncate text-[11px] text-ink-3">

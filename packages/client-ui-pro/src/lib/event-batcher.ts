@@ -4,6 +4,7 @@ import { isEventKind, knownEvent } from "@agent-wechat/shared";
 import type { NativeWeChatClient } from "@agent-wechat/shared";
 import { sortThreads } from "./format.ts";
 import { threadReadManager } from "./read-state-manager.ts";
+import { useComposerStore } from "../store/composer-store.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 
 export type EventBatchThreadMeta = {
@@ -20,12 +21,12 @@ export type EventBatcherOptions = {
   onBeforeApplyThreads?: (threads: NativeThread[], fetchStartedAt: number, meta: EventBatchThreadMeta) => void;
 };
 
-type MessagePagesData = {
+export type MessagePagesData = {
   pages: NativePage<NativeMessage>[];
   pageParams: unknown[];
 };
 
-function upsertMessageInPages(pagesData: MessagePagesData | undefined, message: NativeMessage): MessagePagesData | undefined {
+export function upsertMessageInPages(pagesData: MessagePagesData | undefined, message: NativeMessage): MessagePagesData | undefined {
   if (!pagesData || !pagesData.pages.length) return pagesData;
   let replaced = false;
   const nextPages = pagesData.pages.map((page) => {
@@ -116,6 +117,7 @@ export class EventBatcher {
     if (this.disposed || batch.length === 0) return;
 
     const messageIdsToFetch = new Set<string>();
+    const sendIdsToFetch = new Set<string>();
     const touchedThreadIds = new Set<string>();
     const markedUnreadThreadIds = new Set<string>();
     const messageCommittedThreadIds = new Set<string>();
@@ -142,6 +144,8 @@ export class EventBatcher {
         const data = event.data;
         if (data.messageId) messageIdsToFetch.add(data.messageId);
         if (data.threadId) touchedThreadIds.add(data.threadId);
+      } else if (isEventKind(event, "send.updated")) {
+        if (event.data.id) sendIdsToFetch.add(event.data.id);
       } else if (isEventKind(event, "thread.updated")) {
         const threadId = event.data.threadId;
         if (threadId) {
@@ -164,6 +168,35 @@ export class EventBatcher {
     }
 
     const fetchStartedAt = Date.now();
+
+    // Resolve updated send intents that match our in-flight optimistic sends.
+    if (sendIdsToFetch.size) {
+      const pendingByThread = useComposerStore.getState().pendingSends;
+      const pendingByIntent = new Map<string, { threadId: string; localId: string }>();
+      for (const [threadId, list] of Object.entries(pendingByThread)) {
+        for (const item of list) {
+          if (item.intentId) pendingByIntent.set(item.intentId, { threadId, localId: item.localId });
+        }
+      }
+      const relevantSendIds = [...sendIdsToFetch].filter((id) => pendingByIntent.has(id));
+      if (relevantSendIds.length) {
+        const intents = await Promise.allSettled(relevantSendIds.map((id) => this.client.send(this.accountId, id)));
+        for (const res of intents) {
+          if (res.status !== "fulfilled") continue;
+          const intent = res.value;
+          const match = pendingByIntent.get(intent.id);
+          if (match) {
+            useComposerStore.getState().bindPendingSendIntent(match.threadId, match.localId, intent);
+          }
+          if (intent.localMessageId) {
+            messageIdsToFetch.add(intent.localMessageId);
+          }
+          if (intent.destination) {
+            touchedThreadIds.add(intent.destination);
+          }
+        }
+      }
+    }
 
     // Fetch updated messages in bounded parallel batches (deduped across the entire burst).
     const fetchedMessages: NativeMessage[] = [];
@@ -192,7 +225,7 @@ export class EventBatcher {
 
     if (this.disposed) return;
 
-    // Apply all message cache patches grouped by threadId.
+    // Apply all message cache patches grouped by threadId, reconciling optimistic sends atomically.
     if (fetchedMessages.length) {
       const byThread = new Map<string, NativeMessage[]>();
       for (const msg of fetchedMessages) {
@@ -208,6 +241,7 @@ export class EventBatcher {
           }
           return next;
         });
+        useComposerStore.getState().reconcilePendingSends(threadId, msgs);
       }
     }
 

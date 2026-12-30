@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, CheckSquare, Copy, Download, Forward, Hand, Languages, Loader2, Pin, Quote, RotateCcw, Star, X } from "lucide-react";
+import { ArrowDown, Bell, CheckSquare, Copy, Download, Forward, Hand, Languages, Loader2, Pin, Quote, RotateCcw, Star, X } from "lucide-react";
 import { isFavoritableMessage, isNativeTombstone, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativePage, type NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatMessageTimestamp, isGroupThread, isSameDayMinuteGap } from "../lib/format.ts";
@@ -12,6 +12,9 @@ import { useComposerStore } from "../store/composer-store.ts";
 import { resolveEntityName, useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
+import { PendingSendsList } from "./PendingSendsList.tsx";
+
+const STICKY_BOTTOM_THRESHOLD_PX = 120;
 
 type MsgMenuState = {
   x: number;
@@ -44,18 +47,24 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
   const contactsById = useEntityStore((s) => s.contactsById);
   const threadsById = useEntityStore((s) => s.threadsById);
 
-  // Only subscribes to pendingSends for this thread (not drafts!), so typing causes ZERO commits here!
+  // Only subscribes to pendingSends & sendScrollSeq for this thread (never drafts!), so typing causes ZERO commits here!
   const pendingSends = useComposerStore((s) => s.pendingSends[thread.id]);
+  const sendScrollSeq = useComposerStore((s) => s.sendScrollSeqByThread[thread.id] ?? 0);
+  const resolvePendingSend = useComposerStore((s) => s.resolvePendingSend);
 
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useMessagesInfiniteQuery(thread.id);
 
-  // Flatten pages (daemon returns newest-first per page) into chronological oldest->newest order, deduped by id.
+  // Flatten pages (daemon returns newest-first per page) into canonical chronological oldest->newest order, deduped by id.
+  // Iterate from oldest page/item to newest so same-second messages keep SQLite canonical localId order
+  // instead of scrambling opaque base64 message IDs with lexicographic string sort.
   const messages = useMemo(() => {
     if (!data?.pages.length) return [];
     const seen = new Set<string>();
     const all: NativeMessage[] = [];
-    for (const page of data.pages) {
-      for (const msg of page.items) {
+    for (let p = data.pages.length - 1; p >= 0; p -= 1) {
+      const items = data.pages[p].items;
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        const msg = items[i];
         if (isNativeTombstone(msg)) continue;
         if (!seen.has(msg.id)) {
           seen.add(msg.id);
@@ -66,8 +75,7 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
     all.sort((a, b) => {
       const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
       const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
-      if (ta !== tb) return ta - tb;
-      return a.id.localeCompare(b.id);
+      return ta - tb;
     });
     const q = threadSearchQuery.trim().toLowerCase();
     if (!q) return all;
@@ -75,9 +83,18 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
   }, [data, threadSearchQuery]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const stickyBottomRef = useRef(true);
-  const initialScrolledThreadRef = useRef<string | null>(null);
-  const prevCountRef = useRef(0);
+  const pinLockUntilRef = useRef(0);
+  const followUpRafRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const initializedThreadRef = useRef<string | null>(null);
+  const prevPage0IdsRef = useRef<Set<string>>(new Set());
+  const prevSendScrollSeqRef = useRef<number>(sendScrollSeq);
+  const messagesLengthRef = useRef(messages.length);
+  messagesLengthRef.current = messages.length;
+
+  const [unreadIncomingCount, setUnreadIncomingCount] = useState(0);
   const [menu, setMenu] = useState<MsgMenuState | null>(null);
 
   const virtualizer = useVirtualizer({
@@ -88,54 +105,173 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
     getItemKey: (index) => messages[index]?.id ?? index,
   });
 
-  // Stick to bottom on thread switch (after dynamic height measurement settles) or when new messages arrive while anchored near bottom.
-  useEffect(() => {
+  const totalSize = virtualizer.getTotalSize();
+
+  const cancelFollowUpRaf = useCallback(() => {
+    if (followUpRafRef.current !== null) {
+      cancelAnimationFrame(followUpRafRef.current);
+      followUpRafRef.current = null;
+    }
+  }, []);
+
+  const scrollToBottomImmediate = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || messages.length === 0) return;
-    const isInitialForThread = initialScrolledThreadRef.current !== thread.id;
-    const countIncreased = messages.length > prevCountRef.current;
-    prevCountRef.current = messages.length;
+    if (!el) return;
+    const count = messagesLengthRef.current;
+    if (count > 0) {
+      virtualizer.scrollToIndex(count - 1, { align: "end" });
+    }
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    cancelFollowUpRaf();
+    followUpRafRef.current = requestAnimationFrame(() => {
+      followUpRafRef.current = null;
+      const cur = scrollRef.current;
+      if (cur && (stickyBottomRef.current || performance.now() < pinLockUntilRef.current)) {
+        if (messagesLengthRef.current > 0) {
+          virtualizer.scrollToIndex(messagesLengthRef.current - 1, { align: "end" });
+        }
+        cur.scrollTop = cur.scrollHeight;
+        lastScrollTopRef.current = cur.scrollTop;
+      }
+    });
+  }, [cancelFollowUpRaf, virtualizer]);
 
-    if (isInitialForThread) {
+  const pinBottomForWindow = useCallback(
+    (durationMs: number) => {
       stickyBottomRef.current = true;
-      const scrollEnd = () => {
-        virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
-        if (scrollRef.current) {
-          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-        }
-      };
-      scrollEnd();
-      const raf = requestAnimationFrame(() => {
-        scrollEnd();
-        requestAnimationFrame(() => {
-          scrollEnd();
-          initialScrolledThreadRef.current = thread.id;
-        });
-      });
-      return () => cancelAnimationFrame(raf);
+      pinLockUntilRef.current = Math.max(pinLockUntilRef.current, performance.now() + durationMs);
+      setUnreadIncomingCount(0);
+      scrollToBottomImmediate();
+    },
+    [scrollToBottomImmediate],
+  );
+
+  useEffect(() => {
+    return () => {
+      cancelFollowUpRaf();
+    };
+  }, [cancelFollowUpRaf]);
+
+  // Reconcile optimistic pending sends whenever canonical messages arrive (via refetch or SSE).
+  useEffect(() => {
+    if (!messages.length || !pendingSends?.length) return;
+    useComposerStore.getState().reconcilePendingSends(thread.id, messages);
+  }, [messages, pendingSends?.length, thread.id]);
+
+  const hasPending = Boolean(pendingSends && pendingSends.length > 0);
+  const hasContent = messages.length > 0 || hasPending;
+
+  // Keep pinned to bottom whenever dynamic row height measurement (`measureElement`), images,
+  // or optimistic pending bubbles expand content height while sticky/pin-locked.
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    if (!contentEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickyBottomRef.current || performance.now() < pinLockUntilRef.current) {
+        scrollToBottomImmediate();
+      }
+    });
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, [hasContent, scrollToBottomImmediate, thread.id]);
+
+  // Synchronous layout snap when virtualizer totalSize grows during sticky/pin window.
+  useLayoutEffect(() => {
+    if (stickyBottomRef.current || performance.now() < pinLockUntilRef.current) {
+      scrollToBottomImmediate();
+    }
+  }, [totalSize, pendingSends?.length, scrollToBottomImmediate]);
+
+  // Own send: UNCONDITIONALLY force scroll to bottom in the SAME frame (<16ms), even if reading history!
+  useLayoutEffect(() => {
+    if (sendScrollSeq !== prevSendScrollSeqRef.current) {
+      prevSendScrollSeqRef.current = sendScrollSeq;
+      if (sendScrollSeq > 0) {
+        pinBottomForWindow(1200);
+      }
+    }
+  }, [sendScrollSeq, pinBottomForWindow]);
+
+  // Thread switch initial pin + live incoming/outgoing detection via page 0 delta.
+  // Tracking page 0 avoids false triggers when `fetchNextPage()` appends older history pages
+  // and handles clock skew between local wall-clock sends and server inbound timestamps.
+  const page0Items = data?.pages[0]?.items;
+  useLayoutEffect(() => {
+    const isNewThread = initializedThreadRef.current !== thread.id;
+    const currentPage0 = (page0Items ?? []).filter((m): m is NativeMessage => !isNativeTombstone(m));
+
+    if (isNewThread) {
+      prevSendScrollSeqRef.current = sendScrollSeq;
+      setUnreadIncomingCount(0);
+      prevPage0IdsRef.current = new Set(currentPage0.map((m) => m.id));
+      if (messages.length > 0 || (pendingSends && pendingSends.length > 0)) {
+        initializedThreadRef.current = thread.id;
+        pinBottomForWindow(900);
+      }
+      return;
     }
 
-    if (countIncreased && stickyBottomRef.current) {
-      virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
-      requestAnimationFrame(() => {
-        if (scrollRef.current) {
-          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-        }
-      });
+    if (currentPage0.length === 0) return;
+
+    const prevIds = prevPage0IdsRef.current;
+    const newlyArrived = currentPage0.filter((m) => !prevIds.has(m.id));
+    prevPage0IdsRef.current = new Set(currentPage0.map((m) => m.id));
+
+    if (newlyArrived.length > 0) {
+      const hasOutgoing = newlyArrived.some((m) => m.direction === "outgoing");
+      const incomingCount = newlyArrived.filter((m) => m.direction !== "outgoing").length;
+      if (hasOutgoing) {
+        pinBottomForWindow(800);
+      } else if (stickyBottomRef.current) {
+        pinBottomForWindow(600);
+      } else if (incomingCount > 0) {
+        setUnreadIncomingCount((prev) => prev + incomingCount);
+      }
     }
-  }, [messages.length, thread.id, virtualizer]);
+  }, [messages.length, page0Items, pendingSends, pinBottomForWindow, sendScrollSeq, thread.id]);
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      if (e.deltaY < 0) {
+        pinLockUntilRef.current = 0;
+        cancelFollowUpRaf();
+      }
+    },
+    [cancelFollowUpRaf],
+  );
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (initialScrolledThreadRef.current !== thread.id) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickyBottomRef.current = distanceFromBottom < 80;
+    const prevTop = lastScrollTopRef.current;
+    const top = el.scrollTop;
+    const distanceFromBottom = el.scrollHeight - top - el.clientHeight;
+    lastScrollTopRef.current = top;
 
-    if (el.scrollTop < 120 && hasNextPage && !isFetchingNextPage) {
+    // Release pin lock immediately when the user/script scrolls upward away from bottom.
+    if (top < prevTop - 16 && distanceFromBottom > STICKY_BOTTOM_THRESHOLD_PX) {
+      pinLockUntilRef.current = 0;
+      cancelFollowUpRaf();
+      stickyBottomRef.current = false;
+      return;
+    }
+
+    if (performance.now() < pinLockUntilRef.current) {
+      stickyBottomRef.current = true;
+      return;
+    }
+
+    const nearBottom = distanceFromBottom <= STICKY_BOTTOM_THRESHOLD_PX;
+    stickyBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setUnreadIncomingCount(0);
+    }
+
+    if (top < 120 && hasNextPage && !isFetchingNextPage) {
       void fetchNextPage();
     }
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage, thread.id]);
+  }, [cancelFollowUpRaf, fetchNextPage, hasNextPage, isFetchingNextPage]);
 
   const resolveSender = useCallback(
     (msg: NativeMessage) => {
@@ -323,7 +459,7 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
       await connection.client.recallMessage(activeAccountId, msg.id, msg.serverId, `recall-${crypto.randomUUID()}`);
       patchSingleMessage({
         ...msg,
-        body: "[Message recalled]",
+        body: "你撤回了一条消息",
         recall: { replacementText: "你撤回了一条消息", recalledAt: new Date().toISOString() } as NativeMessage["recall"],
       });
       showToast("已撤回消息（可点击「重新编辑」）");
@@ -372,71 +508,93 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-chat">
-      <div ref={scrollRef} data-testid="message-list-scroll" onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-4">
+      <div
+        ref={scrollRef}
+        data-testid="message-list-scroll"
+        onScroll={handleScroll}
+        onWheel={handleWheel}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-4"
+      >
         {isFetchingNextPage && (
           <div className="flex justify-center py-2 text-[12px] text-ink-3">
             <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> 加载更早消息…
           </div>
         )}
 
-        {isLoading ? (
+        {isLoading && messages.length === 0 && !hasPending ? (
           <div className="flex h-full items-center justify-center text-[13px] text-ink-3">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载聊天记录…
           </div>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && !hasPending ? (
           <div className="flex h-full items-center justify-center text-[13px] text-ink-3">
             {threadSearchQuery ? "没有匹配该关键词的聊天记录" : "暂无聊天记录"}
           </div>
         ) : (
-          <div data-testid="virtual-message-container" style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
-            {virtualizer.getVirtualItems().map((vItem) => {
-              const msg = messages[vItem.index];
-              const prev = vItem.index > 0 ? messages[vItem.index - 1] : null;
-              const showTime = isSameDayMinuteGap(prev?.createdAt, msg.createdAt);
-              return (
-                <div
-                  key={vItem.key}
-                  data-index={vItem.index}
-                  ref={virtualizer.measureElement}
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: "100%",
-                    transform: `translateY(${vItem.start}px)`,
-                  }}
-                >
-                  {showTime && msg.createdAt && (
-                    <div className="tnum mt-4 mb-1 text-center text-[11px] text-ink-3">{formatMessageTimestamp(msg.createdAt)}</div>
-                  )}
-                  <MessageBubble
-                    message={msg}
-                    senderName={resolveSender(msg)}
-                    showSenderName={isGroup}
-                    isSelected={selectedMessageIds.includes(msg.id)}
-                    multiSelectMode={multiSelectMode}
-                    onToggleSelect={toggleSelectMessage}
-                    onContextMenu={handleContextMenu}
-                    onOpenImageLightbox={handleOpenImageLightbox}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Optimistic pending sends */}
-        {pendingSends && pendingSends.length > 0 && (
-          <div className="mt-3 space-y-2">
-            {pendingSends.map((pending) => (
-              <div key={pending.localId} className="flex flex-row-reverse items-center gap-2">
-                <div className="pro-bubble pro-bubble-out opacity-80">{pending.text}</div>
-                <span className="text-[11px] text-ink-3">{pending.status === "sending" ? "发送中…" : `失败: ${pending.error ?? ""}`}</span>
+          <div ref={contentRef} className="w-full">
+            {messages.length > 0 && (
+              <div data-testid="virtual-message-container" style={{ height: totalSize, position: "relative", width: "100%" }}>
+                {virtualizer.getVirtualItems().map((vItem) => {
+                  const msg = messages[vItem.index];
+                  const prev = vItem.index > 0 ? messages[vItem.index - 1] : null;
+                  const showTime = isSameDayMinuteGap(prev?.createdAt, msg.createdAt);
+                  return (
+                    <div
+                      key={vItem.key}
+                      data-index={vItem.index}
+                      ref={virtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${vItem.start}px)`,
+                      }}
+                    >
+                      {showTime && msg.createdAt && (
+                        <div className="tnum mt-4 mb-1 text-center text-[11px] text-ink-3">{formatMessageTimestamp(msg.createdAt)}</div>
+                      )}
+                      <MessageBubble
+                        message={msg}
+                        senderName={resolveSender(msg)}
+                        showSenderName={isGroup}
+                        isSelected={selectedMessageIds.includes(msg.id)}
+                        multiSelectMode={multiSelectMode}
+                        onToggleSelect={toggleSelectMessage}
+                        onContextMenu={handleContextMenu}
+                        onOpenImageLightbox={handleOpenImageLightbox}
+                      />
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            )}
+
+            {/* Optimistic pending sends rendered seamlessly at the bottom of the list */}
+            {pendingSends && pendingSends.length > 0 && (
+              <PendingSendsList
+                accountId={activeAccountId}
+                ownUsername={activeAccount?.username}
+                ownDisplayName={activeAccount?.displayName}
+                items={pendingSends}
+                onDismiss={(localId) => resolvePendingSend(thread.id, localId)}
+              />
+            )}
           </div>
         )}
       </div>
+
+      {/* Floating "有 N 条新消息 ↓" pill when scrolled up reading history */}
+      {unreadIncomingCount > 0 && (
+        <button
+          type="button"
+          data-testid="new-messages-pill"
+          onClick={() => pinBottomForWindow(700)}
+          className="pro-pop pro-shadow-pop absolute right-5 bottom-4 z-20 flex h-8 items-center gap-1.5 rounded-full border border-line bg-elev px-3.5 text-[12px] font-medium text-accent-ink hover:bg-soft"
+        >
+          <ArrowDown className="h-3.5 w-3.5" />
+          <span className="tnum">有 {unreadIncomingCount} 条新消息</span>
+        </button>
+      )}
 
       {/* Multi-select floating action bar */}
       {multiSelectMode && (

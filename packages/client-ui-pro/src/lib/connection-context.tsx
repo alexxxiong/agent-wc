@@ -17,6 +17,7 @@ import {
   type DesktopSettings,
   type LocalHubStatus,
 } from "./tauri-bridge.ts";
+import { clearAvatarRuntimeCache } from "./avatar-runtime.ts";
 import { clearMediaObjectUrls, type MediaLinkContext } from "./media-url.ts";
 import { EventBatcher } from "./event-batcher.ts";
 import { shouldAutoMarkActiveThreadRead, threadReadManager } from "./read-state-manager.ts";
@@ -76,6 +77,7 @@ function normalizeAccount(raw: Record<string, unknown>): AccountSummary {
   const profile = (raw.profile as Record<string, unknown> | undefined) ?? undefined;
   const identity = (raw.identity as Record<string, unknown> | undefined) ?? undefined;
   const username =
+    (typeof raw.ownUsername === "string" && raw.ownUsername) ||
     (typeof raw.username === "string" && raw.username) ||
     (typeof identity?.username === "string" && identity.username) ||
     (typeof profile?.username === "string" && profile.username) ||
@@ -127,6 +129,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const activateClient = useCallback(
     async (endpoint: string, token: string, customFetch: typeof fetch | undefined, local: boolean, desktopSession?: DesktopSession) => {
       clearMediaObjectUrls();
+      clearAvatarRuntimeCache();
       threadReadManager.clearAccount();
       useEntityStore.getState().reset();
       queryClient.clear();
@@ -225,6 +228,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const disconnectHub = useCallback(() => {
     clearMediaObjectUrls();
+    clearAvatarRuntimeCache();
     threadReadManager.clearAccount();
     useEntityStore.getState().reset();
     queryClient.clear();

@@ -291,7 +291,7 @@ export function subscribeDesktopHubStatus(onChange: (status: LocalHubStatus) => 
   };
 }
 
-export function tryDesktopProxyUrl(connectionId: string | undefined, hubPath: string, baseUrl: string | undefined): string | null {
+export function tryDesktopProxyUrl(connectionId: string | undefined, hubPath: string, baseUrl: string | undefined, rev?: number): string | null {
   if (!connectionId || !baseUrl) return null;
   if (!hubPath.startsWith("/v1/") || hubPath.startsWith("//") || hubPath.includes("://")) return null;
   try {
@@ -303,6 +303,9 @@ export function tryDesktopProxyUrl(connectionId: string | undefined, hubPath: st
     const parsed = new URL(hubPath, base.origin);
     if (parsed.origin !== base.origin || !parsed.pathname.startsWith("/v1/")) return null;
     parsed.searchParams.set("connectionId", connectionId);
+    if (rev && Number.isInteger(rev) && rev > 0) {
+      parsed.searchParams.set("rev", String(rev));
+    }
     return `${base.origin}${tokenPath}${parsed.pathname}${parsed.search}`;
   } catch {
     return null;

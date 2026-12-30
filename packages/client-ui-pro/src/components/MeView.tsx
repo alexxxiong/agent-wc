@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Compass, Image as ImageIcon, Loader2, QrCode, RefreshCw, Save, Sparkles, Trash2 } from "lucide-react";
 import type { OwnProfileGender, OwnQrCodeStyle } from "@agent-wechat/shared";
+import { bumpOwnAvatarCache } from "../lib/avatar-runtime.ts";
 import { useConnection } from "../lib/connection-context.tsx";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
@@ -136,6 +137,7 @@ export const MeView = memo(function MeView() {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       await connection.client.updateOwnAvatar(activeAccountId, bytes, file.type || "image/jpeg");
+      bumpOwnAvatarCache(activeAccountId);
       await loadOwnMedia();
       void queryClient.invalidateQueries({ queryKey: ["own-profile", activeAccountId] });
       showToast("个人头像已更新");

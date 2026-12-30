@@ -108,6 +108,17 @@ export function sortThreads(threads: NativeThread[]): NativeThread[] {
   });
 }
 
+export {
+  formatThreadLastMessageText,
+  localizeCallOutcome,
+  localizeChatHistoryKind,
+  localizeLocalHubState,
+  localizeMessageSummary,
+  localizePreviewText,
+  localizeTransferStatus,
+  shouldShowGroupPreviewSender,
+} from "./localize-preview.ts";
+
 export function isSameDayMinuteGap(prevIso: string | null | undefined, nextIso: string | null | undefined): boolean {
   if (!nextIso) return false;
   if (!prevIso) return true;

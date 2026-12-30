@@ -429,7 +429,7 @@ export function OnboardingScreen() {
                   </div>
                 )}
                 <div>
-                  <label className="mb-1 block text-[12px] text-ink-2">Hub Endpoint</label>
+                  <label className="mb-1 block text-[12px] text-ink-2">Hub 地址</label>
                   <input
                     value={remoteEndpoint}
                     onChange={(e) => setRemoteEndpoint(e.target.value)}
@@ -438,7 +438,7 @@ export function OnboardingScreen() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[12px] text-ink-2">Bearer Token</label>
+                  <label className="mb-1 block text-[12px] text-ink-2">访问令牌</label>
                   <input
                     type="password"
                     value={remoteToken}

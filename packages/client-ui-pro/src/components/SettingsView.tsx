@@ -22,7 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useConnection } from "../lib/connection-context.tsx";
-import { formatFileSize } from "../lib/format.ts";
+import { formatFileSize, localizeLocalHubState } from "../lib/format.ts";
 import {
   desktopCopyHubKey,
   desktopCopyToken,
@@ -682,7 +682,7 @@ export const SettingsView = memo(function SettingsView() {
               {isDesktop && (
                 <>
                   <dt className="text-ink-3">本机 Hub 状态</dt>
-                  <dd className="tnum text-ink">{localHubStatus?.state ?? "running"}</dd>
+                  <dd className="tnum text-ink">{localizeLocalHubState(localHubStatus?.state ?? "running")}</dd>
                 </>
               )}
             </dl>

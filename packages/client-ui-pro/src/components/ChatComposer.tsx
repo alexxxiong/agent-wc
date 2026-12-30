@@ -4,6 +4,7 @@ import { AtSign, FileText, Image as ImageIcon, Link2, ListChecks, MapPin, Mic, P
 import type { NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { WECHAT_EMOJIS } from "../lib/emoji.ts";
+import { upsertMessageInPages, type MessagePagesData } from "../lib/event-batcher.ts";
 import { formatFileSize, isGroupThread, threadBadgeCount } from "../lib/format.ts";
 import { usePerfRender } from "../lib/perf-monitor.ts";
 import { threadReadManager } from "../lib/read-state-manager.ts";
@@ -49,6 +50,7 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const setQuote = useComposerStore((s) => s.setQuote);
   const addPendingSend = useComposerStore((s) => s.addPendingSend);
+  const bindPendingSendIntent = useComposerStore((s) => s.bindPendingSendIntent);
   const resolvePendingSend = useComposerStore((s) => s.resolvePendingSend);
   const failPendingSend = useComposerStore((s) => s.failPendingSend);
 
@@ -204,73 +206,122 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
   };
 
   const handleSend = async () => {
-    if (!connection || !activeAccountId || sending) return;
+    if (!connection || !activeAccountId) return;
     const text = draft.trim();
     const filesToSend = stagedFiles.slice();
     if (!text && filesToSend.length === 0) return;
+    if (sending && filesToSend.length > 0) return;
 
-    setSending(true);
-    setEmojiOpen(false);
-    scheduleTypingIndicator(false);
+    const targetAccountId = activeAccountId;
+    const targetThreadId = thread.id;
     const activeQuote = quote;
     const activeMentions = mentions.slice();
-    clearDraft(thread.id);
+
+    setEmojiOpen(false);
+    scheduleTypingIndicator(false);
+    clearDraft(targetThreadId);
     setMentions([]);
     setMentionQuery(null);
     setStagedFiles([]);
 
+    // Synchronously insert optimistic bubbles in the SAME frame (<16ms) before any async I/O.
+    const mediaPendingItems = filesToSend.map((item) => {
+      const localId = crypto.randomUUID();
+      const label = item.kind === "image" ? "[图片]" : item.kind === "video" ? "[视频]" : item.kind === "voice" ? "[语音]" : `[文件] ${item.file.name}`;
+      const pending = {
+        localId,
+        threadId: targetThreadId,
+        kind: item.kind,
+        text: label,
+        createdAt: new Date().toISOString(),
+        idempotencyKey: `media-${localId}`,
+        status: "sending" as const,
+        previewUrl: item.previewUrl,
+        fileName: item.file.name,
+      };
+      addPendingSend(pending);
+      return { item, pending };
+    });
+
+    let textPending: { localId: string; key: string } | null = null;
+    if (text) {
+      const localId = crypto.randomUUID();
+      const key = `text-${localId}`;
+      textPending = { localId, key };
+      addPendingSend({
+        localId,
+        threadId: targetThreadId,
+        kind: "text",
+        text,
+        createdAt: new Date().toISOString(),
+        idempotencyKey: key,
+        status: "sending",
+        quote: activeQuote,
+      });
+    }
+
+    if (threadBadgeCount(thread) > 0) {
+      const readCache = createReadStateCacheAdapter(queryClient);
+      void threadReadManager.markThreadRead({
+        client: connection.client,
+        cache: readCache,
+        accountId: targetAccountId,
+        threadId: targetThreadId,
+        thread,
+        isThreadStillSeen: () => isThreadCurrentlySeen(targetThreadId),
+      });
+    }
+
+    if (filesToSend.length > 0) setSending(true);
+
     try {
-      if (filesToSend.length > 0) {
-        const uploaded = await Promise.all(
-          filesToSend.map(async (item) => ({
-            item,
-            source: await connection.client.upload(activeAccountId, item.file, item.file.name, item.file.type || "application/octet-stream"),
-          })),
-        );
-        for (const item of filesToSend) {
-          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-        }
-        const allMediaBatchable = uploaded.length >= 2 && uploaded.every((u) => u.item.kind === "image" || u.item.kind === "video");
-        if (allMediaBatchable) {
-          await connection.client.sendMediaBatch(
-            activeAccountId,
-            {
-              threadId: thread.id,
-              items: uploaded.map((u) => ({ kind: u.item.kind as "image" | "video", sourceId: u.source.id })),
-            },
-            `batch-${crypto.randomUUID()}`,
+      if (mediaPendingItems.length > 0) {
+        try {
+          const uploaded = await Promise.all(
+            mediaPendingItems.map(async ({ item, pending }) => ({
+              item,
+              pending,
+              source: await connection.client.upload(targetAccountId, item.file, item.file.name, item.file.type || "application/octet-stream"),
+            })),
           );
-        } else {
-          for (const u of uploaded) {
-            await connection.client.sendMedia(
-              activeAccountId,
+          const allMediaBatchable = uploaded.length >= 2 && uploaded.every((u) => u.item.kind === "image" || u.item.kind === "video");
+          if (allMediaBatchable) {
+            await connection.client.sendMediaBatch(
+              targetAccountId,
               {
-                kind: u.item.kind,
-                threadId: thread.id,
-                sourceId: u.source.id,
-                standardSourceId: null,
-                thumbnailSourceId: null,
-                playSeconds: null,
-                durationMs: u.item.kind === "voice" ? 3000 : null,
+                threadId: targetThreadId,
+                items: uploaded.map((u) => ({ kind: u.item.kind as "image" | "video", sourceId: u.source.id })),
               },
-              `media-${crypto.randomUUID()}`,
+              `batch-${crypto.randomUUID()}`,
             );
+          } else {
+            for (const u of uploaded) {
+              await connection.client.sendMedia(
+                targetAccountId,
+                {
+                  kind: u.item.kind,
+                  threadId: targetThreadId,
+                  sourceId: u.source.id,
+                  standardSourceId: null,
+                  thumbnailSourceId: null,
+                  playSeconds: null,
+                  durationMs: u.item.kind === "voice" ? 3000 : null,
+                },
+                u.pending.idempotencyKey,
+              );
+            }
           }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "附件发送失败";
+          for (const { pending } of mediaPendingItems) {
+            failPendingSend(targetThreadId, pending.localId, msg);
+          }
+          throw err;
         }
       }
 
-      if (text) {
-        const localId = crypto.randomUUID();
-        const key = `text-${localId}`;
-        addPendingSend({
-          localId,
-          threadId: thread.id,
-          text,
-          createdAt: new Date().toISOString(),
-          idempotencyKey: key,
-          status: "sending",
-        });
-
+      if (text && textPending) {
+        const { localId, key } = textPending;
         try {
           const quoteRef = activeQuote
             ? {
@@ -281,37 +332,47 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
           const usedMentions = isGroup ? activeMentions.filter((m) => text.includes(`@${m.label}\u2005`)) : [];
           const mentionsPayload = usedMentions.length ? { userIds: usedMentions.map((m) => m.userId) } : undefined;
 
-          await connection.client.sendText(
-            activeAccountId,
-            thread.id,
+          const intent = await connection.client.sendText(
+            targetAccountId,
+            targetThreadId,
             text,
             key,
             quoteRef || mentionsPayload ? { quote: quoteRef, mentions: mentionsPayload } : undefined,
           );
-          resolvePendingSend(thread.id, localId);
+          bindPendingSendIntent(targetThreadId, localId, intent);
+
+          // Re-read send intent once if `localMessageId` wasn't on the admission response (matches upstream session.ts).
+          let committedMessageId = intent.localMessageId ?? null;
+          if (!committedMessageId && intent.id) {
+            const latestIntent = await connection.client.send(targetAccountId, intent.id).catch(() => null);
+            if (latestIntent) {
+              bindPendingSendIntent(targetThreadId, localId, latestIntent);
+              committedMessageId = latestIntent.localMessageId ?? null;
+            }
+          }
+
+          // Seamlessly replace optimistic bubble ONLY after canonical message is in cache (zero vanish, zero duplicate).
+          if (committedMessageId) {
+            const committed = await connection.client.message(targetAccountId, committedMessageId).catch(() => null);
+            if (committed) {
+              queryClient.setQueryData<MessagePagesData>(["messages", targetAccountId, targetThreadId], (existing) =>
+                upsertMessageInPages(existing, committed),
+              );
+              resolvePendingSend(targetThreadId, localId);
+            }
+          }
         } catch (err) {
-          failPendingSend(thread.id, localId, err instanceof Error ? err.message : "发送失败");
+          failPendingSend(targetThreadId, localId, err instanceof Error ? err.message : "发送失败");
           throw err;
         }
       }
 
-      if (threadBadgeCount(thread) > 0) {
-        const readCache = createReadStateCacheAdapter(queryClient);
-        void threadReadManager.markThreadRead({
-          client: connection.client,
-          cache: readCache,
-          accountId: activeAccountId,
-          threadId: thread.id,
-          thread,
-          isThreadStillSeen: () => isThreadCurrentlySeen(thread.id),
-        });
-      }
-      void queryClient.invalidateQueries({ queryKey: ["messages", activeAccountId, thread.id] });
-      void queryClient.invalidateQueries({ queryKey: ["threads", activeAccountId] });
+      void queryClient.invalidateQueries({ queryKey: ["messages", targetAccountId, targetThreadId] });
+      void queryClient.invalidateQueries({ queryKey: ["threads", targetAccountId] });
     } catch (err) {
       showToast(err instanceof Error ? err.message : "发送失败");
     } finally {
-      setSending(false);
+      if (filesToSend.length > 0) setSending(false);
       textareaRef.current?.focus();
     }
   };

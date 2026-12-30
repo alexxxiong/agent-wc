@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Download, FileText, Image as ImageIcon, Loader2, X } from "lucide-react";
 import type { ChatHistoryItem, NativeMessage } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
-import { avatarColor, avatarInitials, formatFileSize, formatMessageTimestamp } from "../lib/format.ts";
+import { avatarColor, avatarInitials, formatFileSize, formatMessageTimestamp, localizeChatHistoryKind, localizePreviewText } from "../lib/format.ts";
 import { buildAssetContentPath, resolveDirectMediaUrl, resolveImageSrc } from "../lib/media-url.ts";
 import { isDesktop, openExternalUrl, saveDesktopMediaAsset } from "../lib/tauri-bridge.ts";
 import { useUiStore } from "../store/ui-store.ts";
@@ -131,7 +131,7 @@ function NestedMediaAttachment({ message, item }: { message: NativeMessage; item
     >
       <FileText className="h-4 w-4 shrink-0 text-accent-ink" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium text-ink">{item.title || `[${item.kind}]`}</div>
+        <div className="truncate text-[13px] font-medium text-ink">{item.title || localizeChatHistoryKind(item.kind)}</div>
         <div className="tnum text-[11px] text-ink-3">{formatFileSize(item.advertisedByteLength) || "点击下载附件"}</div>
       </div>
       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-3" /> : <Download className="h-3.5 w-3.5 text-ink-3" />}
@@ -273,7 +273,7 @@ export function ForwardDrawer() {
                               {(item.items ?? []).slice(0, 3).map((sub) => (
                                 <div key={sub.id} className="truncate">
                                   {sub.senderName ? `${sub.senderName}: ` : ""}
-                                  {sub.text || sub.title || `[${sub.kind}]`}
+                                  {localizePreviewText(sub.text || sub.title) || localizeChatHistoryKind(sub.kind)}
                                 </div>
                               ))}
                               {item.unavailable && <div className="text-ink-3">({item.unavailable})</div>}
@@ -297,7 +297,7 @@ export function ForwardDrawer() {
                         </button>
                       ) : (
                         <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-ink">
-                          <EmojiText text={item.text || item.title || `[${item.kind}]`} />
+                          <EmojiText text={localizePreviewText(item.text || item.title) || localizeChatHistoryKind(item.kind)} />
                         </div>
                       )}
                     </div>

@@ -4,6 +4,7 @@ import { Bookmark, Compass, CornerDownLeft, Globe, MessageCircle, Newspaper, Sea
 import { isNativeTombstone } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
+import { formatThreadLastMessageText, localizePreviewText } from "../lib/format.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -78,7 +79,7 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
         id: `thread:${t.id}`,
         group: "会话",
         title: formatEmojiString(t.displayName || t.id),
-        subtitle: t.lastMessage?.text ? formatEmojiString(t.lastMessage.text) : t.id,
+        subtitle: t.lastMessage ? formatEmojiString(formatThreadLastMessageText(t.lastMessage)) || t.id : t.id,
         onSelect: () => {
           setActiveNav("chats");
           setActiveThreadId(t.id);
@@ -129,7 +130,7 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
         out.push({
           id: `msg:${msg.id}`,
           group: "聊天记录",
-          title: formatEmojiString(msg.body || "[消息]"),
+          title: formatEmojiString(localizePreviewText(msg.body) || "[消息]"),
           subtitle: `来自 ${threadName}`,
           onSelect: () => {
             setActiveNav("chats");
