@@ -22,16 +22,21 @@ export const NavRail = memo(function NavRail() {
 
   const { totalUnread, unreadThreadIds } = useMemo(() => {
     let total = 0;
-    const ids: string[] = [];
+    const unmutedIds: string[] = [];
+    const mutedIds: string[] = [];
     for (const thread of threadsById.values()) {
       if (thread.folded) continue;
       const badge = threadBadgeCount(thread);
       if (badge > 0) {
-        ids.push(thread.id);
-        if (!thread.muted) total += badge;
+        if (thread.muted) {
+          mutedIds.push(thread.id);
+        } else {
+          unmutedIds.push(thread.id);
+          total += badge;
+        }
       }
     }
-    return { totalUnread: total, unreadThreadIds: ids };
+    return { totalUnread: total, unreadThreadIds: [...unmutedIds, ...mutedIds] };
   }, [threadsById]);
 
   const handleJumpNextUnread = () => {
@@ -149,7 +154,10 @@ export const NavRail = memo(function NavRail() {
             >
               <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2 : 1.65} />
               {typeof badge === "number" && badge > 0 && (
-                <span className="tnum absolute top-[3px] right-[1px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]">
+                <span
+                  data-testid={`nav-${id}-badge`}
+                  className="tnum absolute top-[3px] right-[1px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]"
+                >
                   {badge > 99 ? "99+" : badge}
                 </span>
               )}

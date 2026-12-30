@@ -113,6 +113,8 @@ type UiState = {
   threadFilter: ThreadFilter;
   searchQuery: string;
   activeThreadId: string | null;
+  activeThreadSelectionSource: "user" | "automatic";
+  activeThreadSelectionSeq: number;
   highlightMessageId: string | null;
   flashThreadId: string | null;
   showMinimized: boolean;
@@ -152,7 +154,7 @@ type UiState = {
   setSelectedOfficialAccountId: (id: string | null) => void;
   setThreadFilter: (filter: ThreadFilter) => void;
   setSearchQuery: (query: string) => void;
-  setActiveThreadId: (threadId: string | null, highlightMessageId?: string | null) => void;
+  setActiveThreadId: (threadId: string | null, highlightMessageId?: string | null, options?: { automatic?: boolean }) => void;
   flashThread: (threadId: string) => void;
   setShowMinimized: (show: boolean) => void;
   toggleInfoDrawer: () => void;
@@ -205,6 +207,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   threadFilter: "all",
   searchQuery: "",
   activeThreadId: null,
+  activeThreadSelectionSource: "automatic",
+  activeThreadSelectionSeq: 0,
   highlightMessageId: null,
   flashThreadId: null,
   showMinimized: false,
@@ -260,15 +264,17 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSelectedOfficialAccountId: (selectedOfficialAccountId) => set({ selectedOfficialAccountId }),
   setThreadFilter: (threadFilter) => set({ threadFilter }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
-  setActiveThreadId: (activeThreadId, highlightMessageId = null) =>
-    set({
+  setActiveThreadId: (activeThreadId, highlightMessageId = null, options) =>
+    set((s) => ({
       activeThreadId,
+      activeThreadSelectionSource: options?.automatic ? "automatic" : "user",
+      activeThreadSelectionSeq: s.activeThreadSelectionSeq + 1,
       highlightMessageId,
       multiSelectMode: false,
       selectedMessageIds: [],
       threadSearchOpen: false,
       threadSearchQuery: "",
-    }),
+    })),
   flashThread: (threadId) => {
     if (flashTimer) clearTimeout(flashTimer);
     set({ flashThreadId: threadId });

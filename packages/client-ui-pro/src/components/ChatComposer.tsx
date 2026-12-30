@@ -4,8 +4,10 @@ import { AtSign, FileText, Image as ImageIcon, Link2, ListChecks, MapPin, Mic, P
 import type { NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { WECHAT_EMOJIS } from "../lib/emoji.ts";
-import { formatFileSize, isGroupThread } from "../lib/format.ts";
+import { formatFileSize, isGroupThread, threadBadgeCount } from "../lib/format.ts";
 import { usePerfRender } from "../lib/perf-monitor.ts";
+import { threadReadManager } from "../lib/read-state-manager.ts";
+import { createReadStateCacheAdapter, isThreadCurrentlySeen } from "../lib/read-state-runtime.ts";
 import { useComposerStore } from "../store/composer-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -293,6 +295,17 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
         }
       }
 
+      if (threadBadgeCount(thread) > 0) {
+        const readCache = createReadStateCacheAdapter(queryClient);
+        void threadReadManager.markThreadRead({
+          client: connection.client,
+          cache: readCache,
+          accountId: activeAccountId,
+          threadId: thread.id,
+          thread,
+          isThreadStillSeen: () => isThreadCurrentlySeen(thread.id),
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["messages", activeAccountId, thread.id] });
       void queryClient.invalidateQueries({ queryKey: ["threads", activeAccountId] });
     } catch (err) {
@@ -534,6 +547,19 @@ export const ChatComposer = memo(function ChatComposer({ thread, groupMembers }:
         ref={textareaRef}
         data-testid="composer-textarea"
         value={draft}
+        onFocus={() => {
+          if (connection && activeAccountId && threadBadgeCount(thread) > 0) {
+            const readCache = createReadStateCacheAdapter(queryClient);
+            void threadReadManager.markThreadRead({
+              client: connection.client,
+              cache: readCache,
+              accountId: activeAccountId,
+              threadId: thread.id,
+              thread,
+              isThreadStillSeen: () => isThreadCurrentlySeen(thread.id),
+            });
+          }
+        }}
         onChange={(e) => handleTextChange(e.target.value)}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}

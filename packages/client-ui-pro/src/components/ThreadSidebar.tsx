@@ -7,6 +7,8 @@ import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { formatShortTime, isGroupThread, isOfficialThread, sortThreads, threadBadgeCount } from "../lib/format.ts";
 import { recordThreadSwitchDuration, usePerfRender } from "../lib/perf-monitor.ts";
+import { threadReadManager } from "../lib/read-state-manager.ts";
+import { createReadStateCacheAdapter, isThreadCurrentlySeen } from "../lib/read-state-runtime.ts";
 import { useComposerStore } from "../store/composer-store.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore, type ThreadFilter } from "../store/ui-store.ts";
@@ -58,9 +60,17 @@ const ThreadRow = memo(function ThreadRow({
         )}
         {badge > 0 &&
           (thread.muted ? (
-            <span className="absolute -top-[3px] -right-[3px] h-[9px] w-[9px] rounded-full bg-badge shadow-[0_0_0_1.5px_var(--side)]" />
+            <span
+              data-testid={`thread-badge-${thread.id}`}
+              data-badge-kind="dot"
+              className="absolute -top-[3px] -right-[3px] h-[9px] w-[9px] rounded-full bg-badge shadow-[0_0_0_1.5px_var(--side)]"
+            />
           ) : (
-            <span className="tnum absolute -top-[5px] -right-[6px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]">
+            <span
+              data-testid={`thread-badge-${thread.id}`}
+              data-badge-kind="count"
+              className="tnum absolute -top-[5px] -right-[6px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]"
+            >
               {badge > 99 ? "99+" : badge}
             </span>
           ))}
@@ -165,15 +175,16 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
       requestAnimationFrame(() => {
         recordThreadSwitchDuration(performance.now() - t0);
       });
-      if (connection && activeAccountId && threadBadgeCount(thread) > 0 && thread.readStateVersion) {
-        void connection.client
-          .markRead(activeAccountId, thread.id, thread.readStateVersion)
-          .then(() => {
-            queryClient.setQueryData<NativeThread[]>(["threads", activeAccountId], (prev) =>
-              prev?.map((item) => (item.id === thread.id ? { ...item, unreadCount: 0, badgeCount: 0, markedUnread: false } : item)),
-            );
-          })
-          .catch(() => {});
+      if (connection && activeAccountId && threadBadgeCount(thread) > 0) {
+        const readCache = createReadStateCacheAdapter(queryClient);
+        void threadReadManager.markThreadRead({
+          client: connection.client,
+          cache: readCache,
+          accountId: activeAccountId,
+          threadId: thread.id,
+          thread,
+          isThreadStillSeen: () => isThreadCurrentlySeen(thread.id),
+        });
       }
     },
     [activeAccountId, connection, queryClient, setActiveThreadId],
@@ -190,7 +201,7 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
       queryClient.setQueryData<NativeThread[]>(["threads", activeAccountId], (prev) => {
         if (!prev) return prev;
         const next = sortThreads(prev.map((item) => (item.id === threadId ? { ...item, ...patch } : item)));
-        useEntityStore.getState().setThreads(next);
+        useEntityStore.getState().setThreads(next, activeAccountId);
         return next;
       });
     },
@@ -228,15 +239,34 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
   const handleToggleRead = async (thread: NativeThread) => {
     setMenu(null);
     if (!connection || !activeAccountId) return;
+    const readCache = createReadStateCacheAdapter(queryClient);
     const isUnread = threadBadgeCount(thread) > 0;
     try {
       if (isUnread) {
-        await connection.client.markRead(activeAccountId, thread.id, thread.readStateVersion);
-        patchLocalThread(thread.id, { unreadCount: 0, badgeCount: 0, markedUnread: false });
-        showToast("已标为已读");
+        let failedError: unknown = null;
+        const ok = await threadReadManager.markThreadRead({
+          client: connection.client,
+          cache: readCache,
+          accountId: activeAccountId,
+          threadId: thread.id,
+          thread,
+          onError: (err) => {
+            failedError = err;
+          },
+        });
+        if (ok) {
+          showToast("已标为已读");
+        } else if (failedError) {
+          showToast(failedError instanceof Error ? failedError.message : "未读状态更新失败");
+        }
       } else {
-        await connection.client.markUnread(activeAccountId, thread.id);
-        patchLocalThread(thread.id, { markedUnread: true, badgeCount: Math.max(1, thread.unreadCount ?? 0) });
+        await threadReadManager.markThreadUnread({
+          client: connection.client,
+          cache: readCache,
+          accountId: activeAccountId,
+          threadId: thread.id,
+          thread,
+        });
         showToast("已标为未读");
       }
     } catch (err) {

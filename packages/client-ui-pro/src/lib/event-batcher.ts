@@ -3,7 +3,13 @@ import type { NativeEvent, NativeMessage, NativePage, NativeThread } from "@agen
 import { isEventKind, knownEvent } from "@agent-wechat/shared";
 import type { NativeWeChatClient } from "@agent-wechat/shared";
 import { sortThreads } from "./format.ts";
+import { threadReadManager } from "./read-state-manager.ts";
 import { useEntityStore } from "../store/entity-store.ts";
+
+export type EventBatchThreadMeta = {
+  markedUnreadThreadIds: Set<string>;
+  messageCommittedThreadIds: Set<string>;
+};
 
 export type EventBatcherOptions = {
   client: NativeWeChatClient;
@@ -11,6 +17,7 @@ export type EventBatcherOptions = {
   queryClient: QueryClient;
   windowMs?: number;
   onSyncAccount?: () => void;
+  onBeforeApplyThreads?: (threads: NativeThread[], fetchStartedAt: number, meta: EventBatchThreadMeta) => void;
 };
 
 type MessagePagesData = {
@@ -51,6 +58,7 @@ export class EventBatcher {
   private readonly queryClient: QueryClient;
   private readonly windowMs: number;
   private readonly onSyncAccount?: () => void;
+  private readonly onBeforeApplyThreads?: (threads: NativeThread[], fetchStartedAt: number, meta: EventBatchThreadMeta) => void;
 
   private queue: NativeEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -64,6 +72,7 @@ export class EventBatcher {
     this.queryClient = options.queryClient;
     this.windowMs = options.windowMs ?? 50;
     this.onSyncAccount = options.onSyncAccount;
+    this.onBeforeApplyThreads = options.onBeforeApplyThreads;
   }
 
   enqueue(event: NativeEvent): void {
@@ -108,6 +117,8 @@ export class EventBatcher {
 
     const messageIdsToFetch = new Set<string>();
     const touchedThreadIds = new Set<string>();
+    const markedUnreadThreadIds = new Set<string>();
+    const messageCommittedThreadIds = new Set<string>();
     let refreshContacts = false;
     let refreshGroups = false;
     let refreshAccount = false;
@@ -119,7 +130,10 @@ export class EventBatcher {
       if (isEventKind(event, "message.committed")) {
         const data = event.data;
         if (data.messageId) messageIdsToFetch.add(data.messageId);
-        if (data.threadId) touchedThreadIds.add(data.threadId);
+        if (data.threadId) {
+          touchedThreadIds.add(data.threadId);
+          messageCommittedThreadIds.add(data.threadId);
+        }
       } else if (isEventKind(event, "message.updated")) {
         const data = event.data;
         if (data.messageId) messageIdsToFetch.add(data.messageId);
@@ -128,8 +142,17 @@ export class EventBatcher {
         const data = event.data;
         if (data.messageId) messageIdsToFetch.add(data.messageId);
         if (data.threadId) touchedThreadIds.add(data.threadId);
-      } else if (event.kind === "thread.updated" || event.kind === "thread.read_state_updated") {
-        const threadId = (event.data as { threadId?: string }).threadId;
+      } else if (isEventKind(event, "thread.updated")) {
+        const threadId = event.data.threadId;
+        if (threadId) {
+          touchedThreadIds.add(threadId);
+          if (event.data.markedUnread === true) {
+            markedUnreadThreadIds.add(threadId);
+            threadReadManager.clearFence(this.accountId, threadId);
+          }
+        }
+      } else if (isEventKind(event, "thread.read-state")) {
+        const threadId = event.data.threadId;
         if (threadId) touchedThreadIds.add(threadId);
       } else if (event.kind.startsWith("contact.")) {
         refreshContacts = true;
@@ -139,6 +162,8 @@ export class EventBatcher {
         refreshAccount = true;
       }
     }
+
+    const fetchStartedAt = Date.now();
 
     // Fetch updated messages in bounded parallel batches (deduped across the entire burst).
     const fetchedMessages: NativeMessage[] = [];
@@ -186,13 +211,18 @@ export class EventBatcher {
       }
     }
 
-    // Patch thread list cache locally and update O(1) entity Map.
+    // Patch thread list cache locally and update O(1) entity Map (guarded by optimistic read fences).
     if (fetchedThreads.length) {
-      useEntityStore.getState().upsertThreads(fetchedThreads);
+      this.onBeforeApplyThreads?.(fetchedThreads, fetchStartedAt, {
+        markedUnreadThreadIds,
+        messageCommittedThreadIds,
+      });
+      const guardedThreads = threadReadManager.applyFences(this.accountId, fetchedThreads, fetchStartedAt);
+      useEntityStore.getState().upsertThreads(guardedThreads, this.accountId);
       this.queryClient.setQueryData<NativeThread[]>(["threads", this.accountId], (existing) => {
-        if (!existing) return sortThreads(fetchedThreads);
+        if (!existing) return sortThreads(guardedThreads);
         const byId = new Map(existing.map((t) => [t.id, t]));
-        for (const thread of fetchedThreads) byId.set(thread.id, thread);
+        for (const thread of guardedThreads) byId.set(thread.id, thread);
         return sortThreads([...byId.values()]);
       });
     }

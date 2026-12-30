@@ -76,11 +76,25 @@ export function isGroupThread(thread: NativeThread): boolean {
   return thread.kind === "group" || thread.id.endsWith("@chatroom");
 }
 
-export function threadBadgeCount(thread: NativeThread): number {
+export function threadBadgeCount(thread: Pick<NativeThread, "badgeCount" | "unreadCount" | "markedUnread">): number {
   if (typeof thread.badgeCount === "number") return Math.max(0, thread.badgeCount);
   const unread = Math.max(0, thread.unreadCount ?? 0);
   if (thread.markedUnread) return Math.max(1, unread);
   return unread;
+}
+
+/**
+ * Computes the total unread badge shown on the left navigation rail and macOS Dock.
+ * Matches official Mac WeChat: folded groups and muted chats show their own indicator
+ * (a red dot for muted chats) but do not contribute to the global numeric unread count.
+ */
+export function computeTotalUnreadCount(threads: Iterable<Pick<NativeThread, "badgeCount" | "unreadCount" | "markedUnread" | "muted" | "folded">>): number {
+  let total = 0;
+  for (const thread of threads) {
+    if (thread.folded || thread.muted) continue;
+    total += threadBadgeCount(thread);
+  }
+  return total;
 }
 
 export function sortThreads(threads: NativeThread[]): NativeThread[] {

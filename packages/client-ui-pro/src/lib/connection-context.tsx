@@ -19,6 +19,8 @@ import {
 } from "./tauri-bridge.ts";
 import { clearMediaObjectUrls, type MediaLinkContext } from "./media-url.ts";
 import { EventBatcher } from "./event-batcher.ts";
+import { shouldAutoMarkActiveThreadRead, threadReadManager } from "./read-state-manager.ts";
+import { createReadStateCacheAdapter, isThreadCurrentlySeen, isWindowSeen } from "./read-state-runtime.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -125,6 +127,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const activateClient = useCallback(
     async (endpoint: string, token: string, customFetch: typeof fetch | undefined, local: boolean, desktopSession?: DesktopSession) => {
       clearMediaObjectUrls();
+      threadReadManager.clearAccount();
       useEntityStore.getState().reset();
       queryClient.clear();
 
@@ -155,8 +158,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       const params = new URLSearchParams(window.location.search);
       const requestedAccount = params.get("account");
       const preferred = (requestedAccount && normalized.find((a) => a.id === requestedAccount)) || normalized.find((a) => a.loggedIn) || normalized[0] || null;
-      setActiveAccountId(preferred ? preferred.id : null);
-      setActiveThreadId(null);
+      const nextAccountId = preferred ? preferred.id : null;
+      useEntityStore.getState().setActiveAccount(nextAccountId);
+      setActiveAccountId(nextAccountId);
+      setActiveThreadId(null, null, { automatic: true });
     },
     [queryClient, setActiveThreadId],
   );
@@ -220,12 +225,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const disconnectHub = useCallback(() => {
     clearMediaObjectUrls();
+    threadReadManager.clearAccount();
     useEntityStore.getState().reset();
     queryClient.clear();
     setConnection(null);
     setAccounts([]);
     setActiveAccountId(null);
-    setActiveThreadId(null);
+    setActiveThreadId(null, null, { automatic: true });
     void desktopSetBadge(0);
   }, [queryClient, setActiveThreadId]);
 
@@ -243,11 +249,12 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const selectAccount = useCallback(
     (accountId: string) => {
       if (accountId === activeAccountId) return;
-      useEntityStore.getState().reset();
+      useEntityStore.getState().setActiveAccount(accountId);
       setActiveAccountId(accountId);
-      setActiveThreadId(null);
+      setActiveThreadId(null, null, { automatic: true });
+      void queryClient.invalidateQueries({ queryKey: ["threads", accountId] });
     },
-    [activeAccountId, setActiveThreadId],
+    [activeAccountId, queryClient, setActiveThreadId],
   );
 
   const createAccount = useCallback(
@@ -316,6 +323,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     }
 
     const abort = new AbortController();
+    const readCache = createReadStateCacheAdapter(queryClient);
     const batcher = new EventBatcher({
       client: connection.client,
       accountId: activeAccountId,
@@ -323,6 +331,32 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       windowMs: 50,
       onSyncAccount: () => {
         void refreshAccounts();
+      },
+      onBeforeApplyThreads: (fetchedThreads, _fetchStartedAt, meta) => {
+        const ui = useUiStore.getState();
+        const windowSeen = isWindowSeen();
+        for (const thread of fetchedThreads) {
+          if (meta.markedUnreadThreadIds.has(thread.id)) continue;
+          if (
+            shouldAutoMarkActiveThreadRead({
+              thread,
+              activeThreadId: ui.activeThreadId,
+              activeNav: ui.activeNav,
+              isWindowSeen: windowSeen,
+              automatic: true,
+            })
+          ) {
+            void threadReadManager.markThreadRead({
+              client: connection.client,
+              cache: readCache,
+              accountId: activeAccountId,
+              threadId: thread.id,
+              thread,
+              freshlyFetched: true,
+              isThreadStillSeen: () => isThreadCurrentlySeen(thread.id),
+            });
+          }
+        }
       },
     });
 

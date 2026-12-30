@@ -252,10 +252,28 @@ export async function desktopStopLocal(): Promise<void> {
   await invoke("desktop_stop_local");
 }
 
+let lastDesktopBadgeCount: number | null = null;
+let desktopBadgeObserver: ((count: number) => void) | null = null;
+
+export function setDesktopBadgeObserver(observer: ((count: number) => void) | null): void {
+  desktopBadgeObserver = observer;
+}
+
+export function resetDesktopBadgeCache(): void {
+  lastDesktopBadgeCount = null;
+}
+
 export async function desktopSetBadge(count: number): Promise<void> {
+  const normalized = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  if (lastDesktopBadgeCount === normalized) return;
+  lastDesktopBadgeCount = normalized;
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.desktopBadge = String(normalized);
+  }
+  desktopBadgeObserver?.(normalized);
   if (!isDesktop) return;
   try {
-    await invoke("desktop_set_badge", { count: Math.max(0, Math.floor(count)) });
+    await invoke("desktop_set_badge", { count: normalized });
   } catch {
     // Non-fatal if badge command is unsupported on a platform.
   }

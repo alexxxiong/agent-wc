@@ -1,9 +1,13 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquare } from "lucide-react";
 import { useCallStore } from "./calls/call-store.ts";
 import { useConnection } from "./lib/connection-context.tsx";
+import { shouldAutoMarkActiveThreadRead, threadReadManager } from "./lib/read-state-manager.ts";
+import { createReadStateCacheAdapter, isThreadCurrentlySeen, isWindowSeen } from "./lib/read-state-runtime.ts";
 import { buildCurrentRouteHash } from "./lib/router.ts";
 import { useContactsQuery, useGroupMembersQuery, useGroupsQuery, useOwnProfileQuery, useThreadsQuery } from "./hooks/use-wechat-queries.ts";
+import { useEntityStore } from "./store/entity-store.ts";
 import { applyDocumentAppearance, useUiStore } from "./store/ui-store.ts";
 import { OnboardingScreen } from "./components/OnboardingScreen.tsx";
 import { NavRail } from "./components/NavRail.tsx";
@@ -37,8 +41,11 @@ import { CallOverlays } from "./components/CallControls.tsx";
 
 function WorkspaceShell() {
   const { connection, activeAccountId } = useConnection();
+  const queryClient = useQueryClient();
   const activeNav = useUiStore((s) => s.activeNav);
   const activeThreadId = useUiStore((s) => s.activeThreadId);
+  const activeThreadSelectionSource = useUiStore((s) => s.activeThreadSelectionSource);
+  const activeThreadSelectionSeq = useUiStore((s) => s.activeThreadSelectionSeq);
   const setActiveThreadId = useUiStore((s) => s.setActiveThreadId);
   const infoDrawerOpen = useUiStore((s) => s.infoDrawerOpen);
   const setOmniSearchOpen = useUiStore((s) => s.setOmniSearchOpen);
@@ -52,13 +59,66 @@ function WorkspaceShell() {
   const threads = threadsQuery.data ?? [];
   const contacts = contactsQuery.data ?? [];
 
-  // Auto-select first non-folded thread on initial load when none is selected.
+  // Auto-select first non-folded thread on initial load or account switch when none is selected.
   useEffect(() => {
     if (!activeThreadId && threads.length > 0) {
       const first = threads.find((t) => !t.folded) ?? threads[0];
-      if (first) setActiveThreadId(first.id);
+      if (first) setActiveThreadId(first.id, null, { automatic: true });
     }
   }, [activeThreadId, setActiveThreadId, threads]);
+
+  const readCache = useMemo(() => createReadStateCacheAdapter(queryClient), [queryClient]);
+
+  const maybeMarkActiveThreadRead = useCallback(
+    (automatic: boolean) => {
+      if (!connection || !activeAccountId) return;
+      const ui = useUiStore.getState();
+      const targetId = ui.activeThreadId;
+      if (!targetId) return;
+      const currentThread = readCache.getThread(activeAccountId, targetId) ?? useEntityStore.getState().threadsById.get(targetId);
+      if (
+        !shouldAutoMarkActiveThreadRead({
+          thread: currentThread,
+          activeThreadId: targetId,
+          activeNav: ui.activeNav,
+          isWindowSeen: isWindowSeen(),
+          automatic,
+        })
+      ) {
+        return;
+      }
+      void threadReadManager.markThreadRead({
+        client: connection.client,
+        cache: readCache,
+        accountId: activeAccountId,
+        threadId: targetId,
+        thread: currentThread,
+        isThreadStillSeen: () => isThreadCurrentlySeen(targetId),
+      });
+    },
+    [activeAccountId, connection, readCache],
+  );
+
+  // Trigger immediate read clear whenever the active thread changes (user selection from sidebar,
+  // NavRail double-click, OmniSearch, Contacts, or automatic initial selection when window is seen).
+  useEffect(() => {
+    if (!activeThreadId || activeThreadSelectionSeq < 0) return;
+    maybeMarkActiveThreadRead(activeThreadSelectionSource === "automatic");
+  }, [activeThreadId, activeThreadSelectionSeq, activeThreadSelectionSource, maybeMarkActiveThreadRead]);
+
+  // Catch up unread state on the active chat when returning focus to the window or switching back to Chats.
+  useEffect(() => {
+    if (activeNav === "chats") {
+      maybeMarkActiveThreadRead(true);
+    }
+    const onReturn = () => maybeMarkActiveThreadRead(true);
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [activeNav, maybeMarkActiveThreadRead]);
 
   // Global Cmd+K / Ctrl+K OmniSearch shortcut
   useEffect(() => {

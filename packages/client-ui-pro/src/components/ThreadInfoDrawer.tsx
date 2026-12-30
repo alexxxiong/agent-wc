@@ -89,7 +89,7 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
     queryClient.setQueryData<NativeThread[]>(["threads", activeAccountId], (prev) => {
       if (!prev) return prev;
       const next = sortThreads(prev.map((item) => (item.id === thread.id ? { ...item, ...patch } : item)));
-      useEntityStore.getState().setThreads(next);
+      useEntityStore.getState().setThreads(next, activeAccountId);
       return next;
     });
   };

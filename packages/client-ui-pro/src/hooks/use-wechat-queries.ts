@@ -10,8 +10,8 @@ import {
   type NativeThread,
 } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
-import { sortThreads, threadBadgeCount } from "../lib/format.ts";
-import { desktopSetBadge } from "../lib/tauri-bridge.ts";
+import { sortThreads } from "../lib/format.ts";
+import { threadReadManager } from "../lib/read-state-manager.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 
 export function useThreadsQuery() {
@@ -24,6 +24,7 @@ export function useThreadsQuery() {
     staleTime: 15_000,
     queryFn: async () => {
       if (!connection || !activeAccountId) return [];
+      const fetchStartedAt = Date.now();
       const all: NativeThread[] = [];
       let cursor: string | undefined;
       for (let pageIndex = 0; pageIndex < 8; pageIndex += 1) {
@@ -34,21 +35,14 @@ export function useThreadsQuery() {
         if (!page.nextCursor || page.items.length === 0) break;
         cursor = page.nextCursor;
       }
-      return sortThreads(all);
+      return sortThreads(threadReadManager.applyFences(activeAccountId, all, fetchStartedAt));
     },
   });
 
   useEffect(() => {
-    if (!query.data) return;
-    useEntityStore.getState().setThreads(query.data);
-    let totalUnread = 0;
-    for (const thread of query.data) {
-      if (!thread.muted && !thread.folded) {
-        totalUnread += threadBadgeCount(thread);
-      }
-    }
-    void desktopSetBadge(totalUnread);
-  }, [query.data]);
+    if (!query.data || !activeAccountId) return;
+    useEntityStore.getState().setThreads(query.data, activeAccountId);
+  }, [activeAccountId, query.data]);
 
   return query;
 }

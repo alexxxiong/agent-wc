@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { NativeContact, NativeGroup, NativeThread } from "@agent-wechat/shared";
+import { computeTotalUnreadCount } from "../lib/format.ts";
+import { desktopSetBadge } from "../lib/tauri-bridge.ts";
 
 export type BatcherStats = {
   batchesFlushed: number;
@@ -8,20 +10,28 @@ export type BatcherStats = {
 };
 
 type EntityState = {
+  activeAccountId: string | null;
   threadsById: Map<string, NativeThread>;
   contactsById: Map<string, NativeContact>;
   groupsById: Map<string, NativeGroup>;
   batcherStats: BatcherStats;
 
-  setThreads: (threads: NativeThread[]) => void;
-  upsertThreads: (threads: NativeThread[]) => void;
+  setActiveAccount: (accountId: string | null) => void;
+  setThreads: (threads: NativeThread[], accountId?: string | null) => void;
+  upsertThreads: (threads: NativeThread[], accountId?: string | null) => void;
+  patchThread: (threadId: string, patch: Partial<NativeThread>, accountId?: string | null) => void;
   setContacts: (contacts: NativeContact[]) => void;
   setGroups: (groups: NativeGroup[]) => void;
   recordBatch: (eventCount: number) => void;
   reset: () => void;
 };
 
+function syncBadgeForThreads(map: Map<string, NativeThread>): void {
+  void desktopSetBadge(computeTotalUnreadCount(map.values()));
+}
+
 export const useEntityStore = create<EntityState>((set) => ({
+  activeAccountId: null,
   threadsById: new Map(),
   contactsById: new Map(),
   groupsById: new Map(),
@@ -31,17 +41,59 @@ export const useEntityStore = create<EntityState>((set) => ({
     lastBatchSize: 0,
   },
 
-  setThreads: (threads) => {
-    const map = new Map<string, NativeThread>();
-    for (const thread of threads) map.set(thread.id, thread);
-    set({ threadsById: map });
+  setActiveAccount: (accountId) => {
+    set((state) => {
+      if (state.activeAccountId === accountId) return state;
+      const empty = new Map<string, NativeThread>();
+      syncBadgeForThreads(empty);
+      return {
+        activeAccountId: accountId,
+        threadsById: empty,
+        contactsById: new Map(),
+        groupsById: new Map(),
+        batcherStats: { batchesFlushed: 0, eventsProcessed: 0, lastBatchSize: 0 },
+      };
+    });
   },
 
-  upsertThreads: (threads) => {
+  setThreads: (threads, accountId) => {
+    set((state) => {
+      if (accountId !== undefined && state.activeAccountId !== null && accountId !== state.activeAccountId) {
+        return state;
+      }
+      const map = new Map<string, NativeThread>();
+      for (const thread of threads) map.set(thread.id, thread);
+      syncBadgeForThreads(map);
+      return {
+        activeAccountId: accountId !== undefined ? accountId : state.activeAccountId,
+        threadsById: map,
+      };
+    });
+  },
+
+  upsertThreads: (threads, accountId) => {
     if (!threads.length) return;
     set((state) => {
+      if (accountId !== undefined && state.activeAccountId !== null && accountId !== state.activeAccountId) {
+        return state;
+      }
       const next = new Map(state.threadsById);
       for (const thread of threads) next.set(thread.id, thread);
+      syncBadgeForThreads(next);
+      return { threadsById: next };
+    });
+  },
+
+  patchThread: (threadId, patch, accountId) => {
+    set((state) => {
+      if (accountId !== undefined && state.activeAccountId !== null && accountId !== state.activeAccountId) {
+        return state;
+      }
+      const existing = state.threadsById.get(threadId);
+      if (!existing) return state;
+      const next = new Map(state.threadsById);
+      next.set(threadId, { ...existing, ...patch });
+      syncBadgeForThreads(next);
       return { threadsById: next };
     });
   },
@@ -67,13 +119,17 @@ export const useEntityStore = create<EntityState>((set) => ({
       },
     })),
 
-  reset: () =>
+  reset: () => {
+    const empty = new Map<string, NativeThread>();
     set({
-      threadsById: new Map(),
+      activeAccountId: null,
+      threadsById: empty,
       contactsById: new Map(),
       groupsById: new Map(),
       batcherStats: { batchesFlushed: 0, eventsProcessed: 0, lastBatchSize: 0 },
-    }),
+    });
+    syncBadgeForThreads(empty);
+  },
 }));
 
 /** O(1) display-name resolution without linear array scanning. */
