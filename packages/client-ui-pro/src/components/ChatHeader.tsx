@@ -1,10 +1,12 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Moon, PanelRight, Phone, Search, Sun, Video, X } from "lucide-react";
 import type { NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { useCallStore } from "../calls/call-store.ts";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { isGroupThread } from "../lib/format.ts";
+import { resolveThreadDisplayName } from "../lib/thread-organization.ts";
+import { useEntityStore } from "../store/entity-store.ts";
 import { resolveEffectiveMode, useUiStore } from "../store/ui-store.ts";
 import { CallMiniCapsule } from "./CallControls.tsx";
 
@@ -17,7 +19,7 @@ export const ChatHeader = memo(function ChatHeader({
   memberCount?: number;
   members?: NativeGroupMember[];
 }) {
-  const { connection, activeAccountId } = useConnection();
+  const { connection, activeAccountId, activeAccount } = useConnection();
   const theme = useUiStore((s) => s.theme);
   const mode = useUiStore((s) => s.mode);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -31,8 +33,23 @@ export const ChatHeader = memo(function ChatHeader({
   const dialDirect = useCallStore((s) => s.dialDirect);
   const startConference = useCallStore((s) => s.startConference);
 
+  const contactsById = useEntityStore((s) => s.contactsById);
+  const groupsById = useEntityStore((s) => s.groupsById);
+  const groupMembersByRoomId = useEntityStore((s) => s.groupMembersByRoomId);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
+
   const effectiveMode = resolveEffectiveMode(mode);
-  const title = formatEmojiString(thread.displayName || thread.id);
+  const resolvedTitle = useMemo(() => {
+    const mapWithCurrent = members.length ? new Map(groupMembersByRoomId).set(thread.id, members) : groupMembersByRoomId;
+    return resolveThreadDisplayName(thread, {
+      contactsById,
+      groupsById,
+      groupMembersByRoomId: mapWithCurrent,
+      resolvedPeerNames,
+      ownUsername: activeAccount?.username ?? null,
+    });
+  }, [activeAccount?.username, contactsById, groupMembersByRoomId, groupsById, members, resolvedPeerNames, thread]);
+  const title = formatEmojiString(resolvedTitle);
   const isGroup = isGroupThread(thread);
 
   const handleStartCall = (callType: "voice" | "video") => {
@@ -63,7 +80,9 @@ export const ChatHeader = memo(function ChatHeader({
     <header className="shrink-0 border-b border-line bg-chat">
       <div data-tauri-drag-region className="flex h-[52px] items-center gap-2 px-4 pl-[22px]">
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <h2 className="truncate text-[15px] leading-[20px] font-semibold text-ink">{title}</h2>
+          <h2 data-testid="chat-header-title" className="truncate text-[15px] leading-[20px] font-semibold text-ink">
+            {title}
+          </h2>
           {isGroupThread(thread) && typeof memberCount === "number" && memberCount > 0 && (
             <span className="tnum shrink-0 text-[12px] text-ink-3">({memberCount})</span>
           )}

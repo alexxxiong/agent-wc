@@ -2,19 +2,30 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, Bell, CheckSquare, Copy, Download, Forward, Hand, Languages, Loader2, Pin, Quote, RotateCcw, Star, X } from "lucide-react";
-import { isFavoritableMessage, isNativeTombstone, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativePage, type NativeThread } from "@agent-wechat/shared";
+import {
+  isFavoritableMessage,
+  isNativeTombstone,
+  WECHAT_MESSAGE_TYPE,
+  type NativeGroupMember,
+  type NativeMessage,
+  type NativePage,
+  type NativeThread,
+} from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatMessageTimestamp, isGroupThread, isSameDayMinuteGap } from "../lib/format.ts";
 import { buildMessageImagePath, resolveDirectMediaUrl } from "../lib/media-url.ts";
 import { usePerfRender } from "../lib/perf-monitor.ts";
+import { isRawWechatId, resolveMessageSenderName } from "../lib/thread-organization.ts";
 import { useMessagesInfiniteQuery } from "../hooks/use-wechat-queries.ts";
 import { useComposerStore } from "../store/composer-store.ts";
-import { resolveEntityName, useEntityStore } from "../store/entity-store.ts";
+import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { PendingSendsList } from "./PendingSendsList.tsx";
 
 const STICKY_BOTTOM_THRESHOLD_PX = 120;
+const EMPTY_GROUP_MEMBERS: NativeGroupMember[] = [];
+const attemptedSenderLookups = new Set<string>();
 
 type MsgMenuState = {
   x: number;
@@ -28,7 +39,13 @@ type MessagePagesData = {
   pageParams: unknown[];
 };
 
-export const MessageList = memo(function MessageList({ thread }: { thread: NativeThread }) {
+export const MessageList = memo(function MessageList({
+  thread,
+  groupMembers = EMPTY_GROUP_MEMBERS,
+}: {
+  thread: NativeThread;
+  groupMembers?: NativeGroupMember[];
+}) {
   usePerfRender("MessageList");
   const { connection, activeAccountId, activeAccount } = useConnection();
   const queryClient = useQueryClient();
@@ -46,6 +63,23 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
 
   const contactsById = useEntityStore((s) => s.contactsById);
   const threadsById = useEntityStore((s) => s.threadsById);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
+
+  const groupMembersById = useMemo(() => {
+    const map = new Map<string, NativeGroupMember>();
+    for (const member of groupMembers) {
+      map.set(member.username, member);
+    }
+    return map;
+  }, [groupMembers]);
+
+  const avatarMembersById = useMemo(() => {
+    const map = new Map<string, NonNullable<NativeThread["avatarMembers"]>[number]>();
+    for (const member of thread.avatarMembers ?? []) {
+      map.set(member.id, member);
+    }
+    return map;
+  }, [thread.avatarMembers]);
 
   // Only subscribes to pendingSends & sendScrollSeq for this thread (never drafts!), so typing causes ZERO commits here!
   const pendingSends = useComposerStore((s) => s.pendingSends[thread.id]);
@@ -274,14 +308,66 @@ export const MessageList = memo(function MessageList({ thread }: { thread: Nativ
   }, [cancelFollowUpRaf, fetchNextPage, hasNextPage, isFetchingNextPage]);
 
   const resolveSender = useCallback(
-    (msg: NativeMessage) => {
-      if (msg.direction === "outgoing") {
-        return activeAccount?.displayName || "我";
-      }
-      return resolveEntityName(msg.senderId, contactsById, threadsById);
-    },
-    [activeAccount?.displayName, contactsById, threadsById],
+    (msg: NativeMessage) =>
+      resolveMessageSenderName(msg.senderId, {
+        direction: msg.direction,
+        activeAccountName: activeAccount?.displayName,
+        contactsById,
+        threadsById,
+        groupMembersById,
+        avatarMembersById,
+        resolvedPeerNames,
+      }),
+    [activeAccount?.displayName, avatarMembersById, contactsById, groupMembersById, resolvedPeerNames, threadsById],
   );
+
+  // Hydrate unresolved raw wxid_/@openim group message senders on demand (bounded & deduplicated).
+  useEffect(() => {
+    if (!connection || !activeAccountId || !isGroupThread(thread) || messages.length === 0) return;
+    const missing: string[] = [];
+    for (let i = messages.length - 1; i >= 0 && missing.length < 10; i -= 1) {
+      const msg = messages[i];
+      if (msg.direction === "outgoing" || !msg.senderId) continue;
+      const senderId = msg.senderId;
+      const lookupKey = `${activeAccountId}:${senderId}`;
+      if (attemptedSenderLookups.has(lookupKey)) continue;
+      const resolved = resolveMessageSenderName(senderId, {
+        direction: msg.direction,
+        contactsById,
+        threadsById,
+        groupMembersById,
+        avatarMembersById,
+        resolvedPeerNames,
+      });
+      if (resolved === senderId && isRawWechatId(senderId)) {
+        attemptedSenderLookups.add(lookupKey);
+        missing.push(senderId);
+      }
+    }
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void connection.client
+      .lookupContacts(activeAccountId, missing)
+      .then((res) => {
+        if (cancelled) return;
+        const entries: Array<[string, string]> = [];
+        for (const item of res.items ?? []) {
+          const name = item.displayName;
+          if (item.username && name && name !== item.username) {
+            entries.push([item.username, name]);
+          }
+        }
+        if (entries.length > 0) {
+          useEntityStore.getState().mergeResolvedPeerNames(entries, activeAccountId);
+        }
+      })
+      .catch(() => {
+        // Best-effort lookup; keep fallback ID silently on failure.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccountId, avatarMembersById, connection, contactsById, groupMembersById, messages, resolvedPeerNames, thread, threadsById]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, message: NativeMessage) => {
     e.preventDefault();

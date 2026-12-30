@@ -5,6 +5,7 @@ export type ProTheme = "graphite" | "green";
 export type ProColorMode = "system" | "light" | "dark";
 export type ProNavTab = "chats" | "contacts" | "moments" | "official" | "favorites" | "me" | "settings";
 export type ThreadFilter = "all" | "direct" | "group" | "official";
+export type SidebarFolderView = "minimized" | "subscription" | "service" | null;
 export type ContactsSubTab = "all" | "requests" | "labels";
 export type MomentsSubView =
   | { kind: "feed" }
@@ -118,6 +119,7 @@ type UiState = {
   highlightMessageId: string | null;
   flashThreadId: string | null;
   showMinimized: boolean;
+  sidebarFolder: SidebarFolderView;
   infoDrawerOpen: boolean;
   threadSearchOpen: boolean;
   threadSearchQuery: string;
@@ -157,6 +159,7 @@ type UiState = {
   setActiveThreadId: (threadId: string | null, highlightMessageId?: string | null, options?: { automatic?: boolean }) => void;
   flashThread: (threadId: string) => void;
   setShowMinimized: (show: boolean) => void;
+  setSidebarFolder: (folder: SidebarFolderView) => void;
   toggleInfoDrawer: () => void;
   setInfoDrawerOpen: (open: boolean) => void;
   toggleThreadSearch: () => void;
@@ -212,6 +215,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   highlightMessageId: null,
   flashThreadId: null,
   showMinimized: false,
+  sidebarFolder: null,
   infoDrawerOpen: false,
   threadSearchOpen: false,
   threadSearchQuery: "",
@@ -280,7 +284,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ flashThreadId: threadId });
     flashTimer = setTimeout(() => set({ flashThreadId: null }), 1050);
   },
-  setShowMinimized: (showMinimized) => set({ showMinimized }),
+  setShowMinimized: (showMinimized) => set({ showMinimized, sidebarFolder: showMinimized ? "minimized" : null }),
+  setSidebarFolder: (sidebarFolder) => set({ sidebarFolder, showMinimized: sidebarFolder === "minimized" }),
   toggleInfoDrawer: () => set((s) => ({ infoDrawerOpen: !s.infoDrawerOpen })),
   setInfoDrawerOpen: (infoDrawerOpen) => set({ infoDrawerOpen }),
   toggleThreadSearch: () =>

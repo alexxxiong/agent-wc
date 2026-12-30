@@ -22,13 +22,15 @@ import {
 import type { NativeGroup, NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
-import { isGroupThread, sortThreads } from "../lib/format.ts";
+import { isGroupThread, localizePreviewText, sortThreads } from "../lib/format.ts";
+import { canFoldThread, resolveMessageSenderName, resolveThreadDisplayName } from "../lib/thread-organization.ts";
+import { useGroupPinsQuery } from "../hooks/use-wechat-queries.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
 
 export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members }: { thread: NativeThread; members: NativeGroupMember[] }) {
-  const { connection, activeAccountId } = useConnection();
+  const { connection, activeAccountId, activeAccount } = useConnection();
   const queryClient = useQueryClient();
   const setInfoDrawerOpen = useUiStore((s) => s.setInfoDrawerOpen);
   const setGroupQrRoomId = useUiStore((s) => s.setGroupQrRoomId);
@@ -36,6 +38,9 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
   const showToast = useUiStore((s) => s.showToast);
   const groupsById = useEntityStore((s) => s.groupsById);
   const contactsById = useEntityStore((s) => s.contactsById);
+  const threadsById = useEntityStore((s) => s.threadsById);
+  const groupMembersByRoomId = useEntityStore((s) => s.groupMembersByRoomId);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
 
   const isGroup = isGroupThread(thread);
   const cachedGroup = isGroup ? groupsById.get(thread.id) : undefined;
@@ -48,12 +53,7 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
   });
   const group: NativeGroup | undefined = groupQuery.data ?? cachedGroup;
 
-  const pinsQuery = useQuery({
-    queryKey: ["group-pins", activeAccountId, thread.id],
-    enabled: Boolean(connection && activeAccountId && isGroup),
-    staleTime: 20_000,
-    queryFn: () => connection!.client.groupPins(activeAccountId!, thread.id),
-  });
+  const pinsQuery = useGroupPinsQuery(isGroup ? thread.id : null);
 
   const [memberSearch, setMemberSearch] = useState("");
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -94,16 +94,38 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
     });
   };
 
+  const groupMembersById = useMemo(() => {
+    const map = new Map<string, NativeGroupMember>();
+    for (const m of members) map.set(m.username, m);
+    return map;
+  }, [members]);
+
+  const resolvedThreadTitle = useMemo(() => {
+    const mergedGroups = group ? new Map(groupsById).set(thread.id, group) : groupsById;
+    const mergedMembers = members.length ? new Map(groupMembersByRoomId).set(thread.id, members) : groupMembersByRoomId;
+    return resolveThreadDisplayName(thread, {
+      contactsById,
+      groupsById: mergedGroups,
+      groupMembersByRoomId: mergedMembers,
+      resolvedPeerNames,
+      ownUsername: activeAccount?.username ?? null,
+    });
+  }, [activeAccount?.username, contactsById, group, groupMembersByRoomId, groupsById, members, resolvedPeerNames, thread]);
+
   const toggleSetting = async (field: "pinned" | "muted" | "folded") => {
     if (!connection || !activeAccountId) return;
     const next = !thread[field];
-    updateLocal({ [field]: next });
+    if (field === "folded" && next && !thread.muted) {
+      showToast("请先开启「消息免打扰」后再折叠该会话");
+      return;
+    }
+    updateLocal({ [field]: next, ...(field === "folded" && next ? { pinned: false } : {}) });
     try {
       if (field === "pinned") await connection.client.setThreadPinned(activeAccountId, thread.id, next);
       else if (field === "muted") await connection.client.setThreadMuted(activeAccountId, thread.id, next);
       else await connection.client.setThreadFolded(activeAccountId, thread.id, next);
     } catch (err) {
-      updateLocal({ [field]: thread[field] });
+      updateLocal({ [field]: thread[field], pinned: thread.pinned });
       showToast(err instanceof Error ? err.message : "更新会话设置失败");
     }
   };
@@ -272,7 +294,7 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
 
   const handleLeaveGroup = async () => {
     if (!connection || !activeAccountId) return;
-    if (!window.confirm(`确定要退出群聊「${thread.displayName || thread.id}」吗？`)) return;
+    if (!window.confirm(`确定要退出群聊「${resolvedThreadTitle}」吗？`)) return;
     try {
       await connection.client.leaveGroup(activeAccountId, thread.id, `leave-${crypto.randomUUID()}`);
       setInfoDrawerOpen(false);
@@ -317,9 +339,9 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
       <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3.5 text-[13px]">
         {/* Header card */}
         <div className="flex items-center gap-3">
-          <ProAvatar accountId={activeAccountId} username={thread.id} name={thread.displayName} size={46} radius={8} />
+          <ProAvatar accountId={activeAccountId} username={thread.id} name={resolvedThreadTitle} size={46} radius={8} />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-semibold text-ink">{formatEmojiString(group?.displayName || thread.displayName || thread.id)}</div>
+            <div className="truncate font-semibold text-ink">{formatEmojiString(resolvedThreadTitle)}</div>
             <div className="tnum truncate text-[11px] text-ink-3">{thread.id}</div>
           </div>
           {isGroup && (
@@ -339,7 +361,14 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
         {isGroup && (
           <div className="space-y-1 rounded-[10px] border border-line bg-panel p-2">
             {[
-              { key: "name" as const, label: "群聊名称", value: group?.displayName || thread.displayName || "未命名" },
+              {
+                key: "name" as const,
+                label: "群聊名称",
+                value:
+                  (group?.displayName && group.displayName !== thread.id ? group.displayName : "") ||
+                  (thread.displayName && thread.displayName !== thread.id ? thread.displayName : "") ||
+                  "未命名",
+              },
               { key: "remark" as const, label: "群备注", value: group?.remark || "未设置" },
               { key: "myName" as const, label: "我在本群的昵称", value: group?.myDisplayName || "未设置" },
             ].map((row) => (
@@ -369,7 +398,7 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
                     type="button"
                     onClick={() => {
                       setEditingField(row.key);
-                      setFieldDraft(row.value === "未设置" ? "" : row.value);
+                      setFieldDraft(row.value === "未设置" || row.value === "未命名" ? "" : row.value);
                     }}
                     className="flex w-full items-center justify-between gap-2 text-left"
                   >
@@ -453,14 +482,25 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
               <div className="text-[12px] text-ink-3">右键聊天消息可置顶到群顶部</div>
             ) : (
               <div className="space-y-1.5">
-                {pins.map((pin) => (
-                  <div key={pin.id} className="flex items-start justify-between gap-2 rounded-[7px] bg-soft-2 px-2 py-1.5 text-[12px]">
-                    <span className="line-clamp-2 flex-1 text-ink">{pin.messageId || `置顶消息 #${pin.id}`}</span>
-                    <button type="button" title="取消置顶" onClick={() => void handleUnpinMessage(pin.id)} className="text-ink-3 hover:text-danger">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+                {pins.map((pin) => {
+                  const pinSender = pin.senderId
+                    ? resolveMessageSenderName(pin.senderId, {
+                        contactsById,
+                        threadsById,
+                        groupMembersById,
+                        resolvedPeerNames,
+                      })
+                    : "";
+                  const pinText = formatEmojiString(localizePreviewText(pin.summary) || "置顶消息");
+                  return (
+                    <div key={pin.id} className="flex items-start justify-between gap-2 rounded-[7px] bg-soft-2 px-2 py-1.5 text-[12px]">
+                      <span className="line-clamp-2 flex-1 text-ink">{pinSender ? `${pinSender}: ${pinText}` : pinText}</span>
+                      <button type="button" title="取消置顶" onClick={() => void handleUnpinMessage(pin.id)} className="text-ink-3 hover:text-danger">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -490,18 +530,25 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
             <span className={`text-[12px] ${thread.muted ? "font-medium text-accent-ink" : "text-ink-3"}`}>{thread.muted ? "已开启" : "关闭"}</span>
           </button>
 
+          {(thread.folded === true || canFoldThread(thread)) && (
+            <button
+              type="button"
+              data-testid="drawer-toggle-fold"
+              disabled={!thread.folded && !thread.muted}
+              onClick={() => void toggleSetting("folded")}
+              className="flex h-8 w-full items-center justify-between rounded-[7px] px-2 hover:bg-soft-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex items-center gap-2 text-ink">
+                <Archive className="h-3.5 w-3.5 text-ink-2" /> {isGroup ? "折叠该群聊" : "折叠该聊天"}
+              </span>
+              <span className={`text-[12px] ${thread.folded ? "font-medium text-accent-ink" : "text-ink-3"}`}>
+                {thread.folded ? "已折叠" : thread.muted ? "关闭" : "需先免打扰"}
+              </span>
+            </button>
+          )}
+
           {isGroup && (
             <>
-              <button
-                type="button"
-                onClick={() => void toggleSetting("folded")}
-                className="flex h-8 w-full items-center justify-between rounded-[7px] px-2 hover:bg-soft-2"
-              >
-                <span className="flex items-center gap-2 text-ink">
-                  <Archive className="h-3.5 w-3.5 text-ink-2" /> 折叠该群聊
-                </span>
-                <span className={`text-[12px] ${thread.folded ? "font-medium text-accent-ink" : "text-ink-3"}`}>{thread.folded ? "已折叠" : "关闭"}</span>
-              </button>
               <button
                 type="button"
                 onClick={() => void handleToggleSavedToContacts()}
@@ -622,7 +669,9 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
                             radius={5}
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-[12px] font-medium text-ink">{m.displayName || m.username}</div>
+                            <div className="truncate text-[12px] font-medium text-ink">
+                              {resolveMessageSenderName(m.username, { contactsById, groupMembersById, resolvedPeerNames })}
+                            </div>
                             <div className="truncate text-[11px] text-ink-3">
                               {isOwner ? "群主" : isAdmin ? "管理员" : expanded && memberDetail ? memberDetail : m.username}
                             </div>

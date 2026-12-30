@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { NativeContact, NativeGroup, NativeThread } from "@agent-wechat/shared";
+import type { NativeContact, NativeGroup, NativeGroupMember, NativeThread } from "@agent-wechat/shared";
 import { computeTotalUnreadCount } from "../lib/format.ts";
 import { desktopSetBadge } from "../lib/tauri-bridge.ts";
 
@@ -14,6 +14,8 @@ type EntityState = {
   threadsById: Map<string, NativeThread>;
   contactsById: Map<string, NativeContact>;
   groupsById: Map<string, NativeGroup>;
+  groupMembersByRoomId: Map<string, NativeGroupMember[]>;
+  resolvedPeerNames: Map<string, string>;
   batcherStats: BatcherStats;
 
   setActiveAccount: (accountId: string | null) => void;
@@ -22,6 +24,8 @@ type EntityState = {
   patchThread: (threadId: string, patch: Partial<NativeThread>, accountId?: string | null) => void;
   setContacts: (contacts: NativeContact[]) => void;
   setGroups: (groups: NativeGroup[]) => void;
+  setGroupMembers: (roomId: string, members: NativeGroupMember[], accountId?: string | null) => void;
+  mergeResolvedPeerNames: (entries: Array<[string, string]>, accountId?: string | null) => void;
   recordBatch: (eventCount: number) => void;
   reset: () => void;
 };
@@ -35,6 +39,8 @@ export const useEntityStore = create<EntityState>((set) => ({
   threadsById: new Map(),
   contactsById: new Map(),
   groupsById: new Map(),
+  groupMembersByRoomId: new Map(),
+  resolvedPeerNames: new Map(),
   batcherStats: {
     batchesFlushed: 0,
     eventsProcessed: 0,
@@ -51,6 +57,8 @@ export const useEntityStore = create<EntityState>((set) => ({
         threadsById: empty,
         contactsById: new Map(),
         groupsById: new Map(),
+        groupMembersByRoomId: new Map(),
+        resolvedPeerNames: new Map(),
         batcherStats: { batchesFlushed: 0, eventsProcessed: 0, lastBatchSize: 0 },
       };
     });
@@ -110,6 +118,37 @@ export const useEntityStore = create<EntityState>((set) => ({
     set({ groupsById: map });
   },
 
+  setGroupMembers: (roomId, members, accountId) => {
+    set((state) => {
+      if (accountId !== undefined && state.activeAccountId !== null && accountId !== state.activeAccountId) {
+        return state;
+      }
+      const next = new Map(state.groupMembersByRoomId);
+      next.set(roomId, members);
+      return { groupMembersByRoomId: next };
+    });
+  },
+
+  mergeResolvedPeerNames: (entries, accountId) => {
+    if (!entries.length) return;
+    set((state) => {
+      if (accountId !== undefined && state.activeAccountId !== null && accountId !== state.activeAccountId) {
+        return state;
+      }
+      let changed = false;
+      const next = new Map(state.resolvedPeerNames);
+      for (const [id, name] of entries) {
+        const clean = name.trim();
+        if (!id || !clean || clean === id) continue;
+        if (next.get(id) !== clean) {
+          next.set(id, clean);
+          changed = true;
+        }
+      }
+      return changed ? { resolvedPeerNames: next } : state;
+    });
+  },
+
   recordBatch: (eventCount) =>
     set((state) => ({
       batcherStats: {
@@ -126,6 +165,8 @@ export const useEntityStore = create<EntityState>((set) => ({
       threadsById: empty,
       contactsById: new Map(),
       groupsById: new Map(),
+      groupMembersByRoomId: new Map(),
+      resolvedPeerNames: new Map(),
       batcherStats: { batchesFlushed: 0, eventsProcessed: 0, lastBatchSize: 0 },
     });
     syncBadgeForThreads(empty);
@@ -136,10 +177,10 @@ export const useEntityStore = create<EntityState>((set) => ({
 export function resolveEntityName(id: string | null | undefined, contactsById: Map<string, NativeContact>, threadsById: Map<string, NativeThread>): string {
   if (!id) return "未知";
   const contact = contactsById.get(id);
-  if (contact?.displayName) return contact.displayName;
-  if (contact?.remark) return contact.remark;
-  if (contact?.nickname) return contact.nickname;
+  if (contact?.remark && contact.remark !== id) return contact.remark;
+  if (contact?.displayName && contact.displayName !== id) return contact.displayName;
+  if (contact?.nickname && contact.nickname !== id) return contact.nickname;
   const thread = threadsById.get(id);
-  if (thread?.displayName) return thread.displayName;
+  if (thread?.displayName && thread.displayName !== id) return thread.displayName;
   return id;
 }

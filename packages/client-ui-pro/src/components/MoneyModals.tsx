@@ -4,6 +4,7 @@ import { ArrowLeftRight, CheckCircle2, Crown, Gift, Loader2, X } from "lucide-re
 import type { RedPacketOpenResult, RedPacketView, TransferActionResult } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
+import { resolveThreadDisplayName } from "../lib/thread-organization.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -283,8 +284,12 @@ export function ForwardDialog() {
   const close = useUiStore((s) => s.closeForwardDialog);
   const exitMultiSelect = useUiStore((s) => s.exitMultiSelect);
   const showToast = useUiStore((s) => s.showToast);
-  const { connection, activeAccountId } = useConnection();
+  const { connection, activeAccountId, activeAccount } = useConnection();
   const threadsById = useEntityStore((s) => s.threadsById);
+  const contactsById = useEntityStore((s) => s.contactsById);
+  const groupsById = useEntityStore((s) => s.groupsById);
+  const groupMembersByRoomId = useEntityStore((s) => s.groupMembersByRoomId);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
 
   const [mode, setMode] = useState<"separate" | "combine">("separate");
   const [search, setSearch] = useState("");
@@ -294,10 +299,18 @@ export function ForwardDialog() {
 
   if (!messageIds || !messageIds.length) return null;
 
+  const nameCtx = {
+    contactsById,
+    groupsById,
+    groupMembersByRoomId,
+    resolvedPeerNames,
+    ownUsername: activeAccount?.username ?? null,
+  };
+
   const threads = [...threadsById.values()].filter((t) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    return `${t.displayName ?? ""} ${t.id}`.toLowerCase().includes(q);
+    return `${resolveThreadDisplayName(t, nameCtx)} ${t.displayName ?? ""} ${t.id}`.toLowerCase().includes(q);
   });
 
   const handleSubmit = async () => {
@@ -374,7 +387,7 @@ export function ForwardDialog() {
                 targetId === t.id ? "bg-side-sel font-medium text-ink" : "hover:bg-side-hover"
               }`}
             >
-              <span className="truncate">{formatEmojiString(t.displayName || t.id)}</span>
+              <span className="truncate">{formatEmojiString(resolveThreadDisplayName(t, nameCtx))}</span>
               <span className="text-[11px] text-ink-3">{t.kind === "group" ? "群聊" : "私聊"}</span>
             </button>
           ))}

@@ -6,7 +6,9 @@ import { formatEmojiString } from "../lib/emoji.ts";
 import { formatFileSize, localizeCallOutcome, localizeChatHistoryKind, localizeMessageSummary, localizePreviewText } from "../lib/format.ts";
 import { buildMessageImagePath, resolveDirectMediaUrl, resolveImageSrc, resolveStreamableAssetUrl } from "../lib/media-url.ts";
 import { isDesktop, openExternalUrl, saveDesktopDownload } from "../lib/tauri-bridge.ts";
+import { isRawWechatId, resolveMessageSenderName } from "../lib/thread-organization.ts";
 import { useComposerStore } from "../store/composer-store.ts";
+import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { EmojiText, ProAvatar } from "./Avatar.tsx";
 
@@ -689,15 +691,29 @@ export const MessageBubble = memo(function MessageBubble({
         {renderBody()}
 
         {/* Quote / Partial quote chip below bubble */}
-        {message.quote && (
-          <div className="flex max-w-full items-start gap-1.5 rounded-[6px] bg-quote px-2.5 py-1 text-[12px] leading-[17px] text-ink-2">
-            {message.quote.partial && <span className="shrink-0 rounded-[4px] bg-accent-soft px-1 text-[11px] leading-[16px] text-accent-ink">部分引用</span>}
-            <span className="line-clamp-2">
-              {message.quote.senderName ? `${message.quote.senderName}: ` : ""}
-              {formatEmojiString(localizePreviewText(message.quote.partial?.text || message.quote.embeddedText) || "[消息]")}
-            </span>
-          </div>
-        )}
+        {message.quote &&
+          (() => {
+            const rawQuoteSender = message.quote.senderName?.trim() || "";
+            const quoteSender =
+              rawQuoteSender && isRawWechatId(rawQuoteSender)
+                ? resolveMessageSenderName(rawQuoteSender, {
+                    contactsById: useEntityStore.getState().contactsById,
+                    threadsById: useEntityStore.getState().threadsById,
+                    resolvedPeerNames: useEntityStore.getState().resolvedPeerNames,
+                  })
+                : rawQuoteSender;
+            return (
+              <div className="flex max-w-full items-start gap-1.5 rounded-[6px] bg-quote px-2.5 py-1 text-[12px] leading-[17px] text-ink-2">
+                {message.quote.partial && (
+                  <span className="shrink-0 rounded-[4px] bg-accent-soft px-1 text-[11px] leading-[16px] text-accent-ink">部分引用</span>
+                )}
+                <span className="line-clamp-2">
+                  {quoteSender ? `${quoteSender}: ` : ""}
+                  {formatEmojiString(localizePreviewText(message.quote.partial?.text || message.quote.embeddedText) || "[消息]")}
+                </span>
+              </div>
+            );
+          })()}
 
         {/* Inline translation card */}
         {message.translation?.text && (

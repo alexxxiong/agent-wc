@@ -34,6 +34,8 @@ export type AccountSummary = {
   nickname?: string | null;
   loggedIn?: boolean;
   savedLogin?: boolean;
+  contactSyncReady?: boolean;
+  pendingProjectionBatches?: number;
   [key: string]: unknown;
 };
 
@@ -108,6 +110,8 @@ function normalizeAccount(raw: Record<string, unknown>): AccountSummary {
     displayName,
     loggedIn,
     savedLogin: raw.savedLogin === true || raw.hasSavedLogin === true,
+    contactSyncReady: typeof raw.contactSyncReady === "boolean" ? raw.contactSyncReady : undefined,
+    pendingProjectionBatches: typeof raw.pendingProjectionBatches === "number" ? raw.pendingProjectionBatches : undefined,
   };
 }
 

@@ -59,7 +59,7 @@ export function useContactsQuery() {
       if (!connection || !activeAccountId) return [];
       const all: NativeContact[] = [];
       let cursor: string | undefined;
-      for (let i = 0; i < 10; i += 1) {
+      for (let i = 0; i < 50; i += 1) {
         const page = await connection.client.contacts(activeAccountId, { limit: 200, cursor, relation: "all" });
         for (const item of page.items) {
           if (!isNativeTombstone(item)) all.push(item);
@@ -140,7 +140,7 @@ export function useGroupMembersQuery(roomId: string | null) {
   const isGroup = Boolean(roomId?.endsWith("@chatroom"));
   const enabled = Boolean(connection && activeAccountId && activeAccount?.loggedIn && isGroup);
 
-  return useQuery<NativeGroupMember[]>({
+  const query = useQuery<NativeGroupMember[]>({
     queryKey: ["group-members", activeAccountId, roomId],
     enabled,
     staleTime: 60_000,
@@ -157,6 +157,30 @@ export function useGroupMembersQuery(roomId: string | null) {
         cursor = page.nextCursor;
       }
       return all;
+    },
+  });
+
+  useEffect(() => {
+    if (query.data && roomId && activeAccountId) {
+      useEntityStore.getState().setGroupMembers(roomId, query.data, activeAccountId);
+    }
+  }, [activeAccountId, query.data, roomId]);
+
+  return query;
+}
+
+export function useGroupPinsQuery(roomId: string | null) {
+  const { connection, activeAccountId, activeAccount } = useConnection();
+  const isGroup = Boolean(roomId?.endsWith("@chatroom"));
+  const enabled = Boolean(connection && activeAccountId && activeAccount?.loggedIn && isGroup);
+
+  return useQuery({
+    queryKey: ["group-pins", activeAccountId, roomId],
+    enabled,
+    staleTime: 20_000,
+    queryFn: async () => {
+      if (!connection || !activeAccountId || !roomId) return { items: [] };
+      return connection.client.groupPins(activeAccountId, roomId);
     },
   });
 }

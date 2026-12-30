@@ -12,9 +12,11 @@ import { applyDocumentAppearance, useUiStore } from "./store/ui-store.ts";
 import { OnboardingScreen } from "./components/OnboardingScreen.tsx";
 import { NavRail } from "./components/NavRail.tsx";
 import { ThreadSidebar } from "./components/ThreadSidebar.tsx";
-import { ChatHeader } from "./components/ChatHeader.tsx";
-import { MessageList } from "./components/MessageList.tsx";
+import { isOfficialThread } from "./lib/format.ts";
 import { ChatComposer } from "./components/ChatComposer.tsx";
+import { ChatHeader } from "./components/ChatHeader.tsx";
+import { GroupPinBanner } from "./components/GroupPinBanner.tsx";
+import { MessageList } from "./components/MessageList.tsx";
 import { ThreadInfoDrawer } from "./components/ThreadInfoDrawer.tsx";
 import { ForwardDrawer } from "./components/ForwardDrawer.tsx";
 import { LightboxModal } from "./components/LightboxModal.tsx";
@@ -59,10 +61,10 @@ function WorkspaceShell() {
   const threads = threadsQuery.data ?? [];
   const contacts = contactsQuery.data ?? [];
 
-  // Auto-select first non-folded thread on initial load or account switch when none is selected.
+  // Auto-select first visible non-folded, non-collapsed thread on initial load or account switch.
   useEffect(() => {
     if (!activeThreadId && threads.length > 0) {
-      const first = threads.find((t) => !t.folded) ?? threads[0];
+      const first = threads.find((t) => !t.folded && (t.pinned || !isOfficialThread(t))) ?? threads.find((t) => !t.folded) ?? threads[0];
       if (first) setActiveThreadId(first.id, null, { automatic: true });
     }
   }, [activeThreadId, setActiveThreadId, threads]);
@@ -168,7 +170,8 @@ function WorkspaceShell() {
               {activeThread ? (
                 <>
                   <ChatHeader thread={activeThread} memberCount={groupMembers.length || undefined} members={groupMembers} />
-                  <MessageList thread={activeThread} />
+                  <GroupPinBanner thread={activeThread} groupMembers={groupMembers} />
+                  <MessageList thread={activeThread} groupMembers={groupMembers} />
                   <ChatComposer thread={activeThread} groupMembers={groupMembers} />
                 </>
               ) : (

@@ -97,14 +97,22 @@ export function computeTotalUnreadCount(threads: Iterable<Pick<NativeThread, "ba
   return total;
 }
 
+function parseActivityTimestamp(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  if (/^\d+$/.test(iso)) return Number(iso) * 1000;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function sortThreads(threads: NativeThread[]): NativeThread[] {
   return [...threads].sort((a, b) => {
     const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
     if (pinDiff !== 0) return pinDiff;
-    const at = a.lastMessage?.createdAt ? Date.parse(a.lastMessage.createdAt) : 0;
-    const bt = b.lastMessage?.createdAt ? Date.parse(b.lastMessage.createdAt) : 0;
+    const at = parseActivityTimestamp(a.lastMessage?.createdAt);
+    const bt = parseActivityTimestamp(b.lastMessage?.createdAt);
     if (bt !== at) return bt - at;
-    return a.id.localeCompare(b.id);
+    // Preserve hub SessionTable.sort_timestamp ordering when timestamps tie or are absent.
+    return 0;
   });
 }
 

@@ -5,6 +5,7 @@ import { isNativeTombstone } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { formatThreadLastMessageText, localizePreviewText } from "../lib/format.ts";
+import { resolveThreadDisplayName } from "../lib/thread-organization.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -17,7 +18,7 @@ type OmniItem = {
 };
 
 export const OmniSearchModal = memo(function OmniSearchModal() {
-  const { connection, activeAccountId } = useConnection();
+  const { connection, activeAccountId, activeAccount } = useConnection();
   const open = useUiStore((s) => s.omniSearchOpen);
   const setOpen = useUiStore((s) => s.setOmniSearchOpen);
   const setActiveNav = useUiStore((s) => s.setActiveNav);
@@ -31,6 +32,8 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
   const threadsById = useEntityStore((s) => s.threadsById);
   const contactsById = useEntityStore((s) => s.contactsById);
   const groupsById = useEntityStore((s) => s.groupsById);
+  const groupMembersByRoomId = useEntityStore((s) => s.groupMembersByRoomId);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
 
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -70,15 +73,27 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
     const out: OmniItem[] = [];
     const q = trimmed.toLowerCase();
 
+    const nameCtx = {
+      contactsById,
+      groupsById,
+      groupMembersByRoomId,
+      resolvedPeerNames,
+      ownUsername: activeAccount?.username ?? null,
+    };
+
     // 1. Threads
     const matchingThreads = [...threadsById.values()]
-      .filter((t) => !q || `${t.displayName ?? ""} ${t.id} ${t.lastMessage?.text ?? ""}`.toLowerCase().includes(q))
+      .filter((t) => {
+        if (!q) return true;
+        const resolvedTitle = resolveThreadDisplayName(t, nameCtx);
+        return `${resolvedTitle} ${t.displayName ?? ""} ${t.id} ${t.lastMessage?.text ?? ""}`.toLowerCase().includes(q);
+      })
       .slice(0, 5);
     for (const t of matchingThreads) {
       out.push({
         id: `thread:${t.id}`,
         group: "会话",
-        title: formatEmojiString(t.displayName || t.id),
+        title: formatEmojiString(resolveThreadDisplayName(t, nameCtx)),
         subtitle: t.lastMessage ? formatEmojiString(formatThreadLastMessageText(t.lastMessage)) || t.id : t.id,
         onSelect: () => {
           setActiveNav("chats");
@@ -126,7 +141,8 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
       // 3. Messages
       for (const msg of msgSearchQuery.data?.items ?? []) {
         if (isNativeTombstone(msg)) continue;
-        const threadName = threadsById.get(msg.threadId)?.displayName || msg.threadId;
+        const foundThread = threadsById.get(msg.threadId);
+        const threadName = foundThread ? resolveThreadDisplayName(foundThread, nameCtx) : msg.threadId;
         out.push({
           id: `msg:${msg.id}`,
           group: "聊天记录",
@@ -190,12 +206,15 @@ export const OmniSearchModal = memo(function OmniSearchModal() {
 
     return out;
   }, [
+    activeAccount?.username,
     contactsById,
     favSearchQuery.data?.items,
+    groupMembersByRoomId,
     groupsById,
     momentSearchQuery.data?.items,
     msgSearchQuery.data?.items,
     oaSearchQuery.data?.items,
+    resolvedPeerNames,
     setActiveNav,
     setActiveThreadId,
     setFavoritesSubView,

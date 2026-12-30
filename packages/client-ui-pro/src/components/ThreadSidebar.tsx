@@ -1,26 +1,27 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, BellOff, ChevronLeft, MailOpen, Pin, Plus, Search, Volume2, X } from "lucide-react";
+import { Archive, BellOff, ChevronLeft, MailOpen, Pin, Plus, RefreshCw, Search, Volume2, X } from "lucide-react";
 import type { NativeThread } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
-import {
-  formatShortTime,
-  formatThreadLastMessageText,
-  isGroupThread,
-  isOfficialThread,
-  shouldShowGroupPreviewSender,
-  sortThreads,
-  threadBadgeCount,
-} from "../lib/format.ts";
+import { formatShortTime, formatThreadLastMessageText, isGroupThread, shouldShowGroupPreviewSender, sortThreads, threadBadgeCount } from "../lib/format.ts";
 import { recordThreadSwitchDuration, usePerfRender } from "../lib/perf-monitor.ts";
 import { threadReadManager } from "../lib/read-state-manager.ts";
 import { createReadStateCacheAdapter, isThreadCurrentlySeen } from "../lib/read-state-runtime.ts";
+import {
+  buildSidebarEntries,
+  canFoldThread,
+  resolveThreadDisplayName,
+  resolveThreadPreviewSenderName,
+  type SidebarFolderKind,
+  type ThreadNameContext,
+} from "../lib/thread-organization.ts";
 import { useComposerStore } from "../store/composer-store.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore, type ThreadFilter } from "../store/ui-store.ts";
 import { GroupAvatar, ProAvatar } from "./Avatar.tsx";
+import { ThreadFolderRow } from "./ThreadFolderRow.tsx";
 
 type ContextMenuState = {
   x: number;
@@ -28,85 +29,103 @@ type ContextMenuState = {
   thread: NativeThread;
 };
 
+const FOLDER_TITLES: Record<SidebarFolderKind, string> = {
+  minimized: "折叠的聊天",
+  subscription: "订阅号消息",
+  service: "服务号",
+};
+
 const ThreadRow = memo(function ThreadRow({
   accountId,
   thread,
+  title,
+  previewSender,
   selected,
   flashing,
+  dividerBefore,
   onSelect,
   onContextMenu,
 }: {
   accountId: string | null;
   thread: NativeThread;
+  title: string;
+  previewSender: string | null;
   selected: boolean;
   flashing: boolean;
+  dividerBefore?: boolean;
   onSelect: (thread: NativeThread) => void;
   onContextMenu: (e: React.MouseEvent, thread: NativeThread) => void;
 }) {
   // Subscribes ONLY to boolean presence (false <-> true), never to draft string keystrokes!
   const hasDraft = useComposerStore((s) => Boolean(s.hasDraftByThread[thread.id]));
   const badge = threadBadgeCount(thread);
-  const title = thread.displayName || thread.id;
   const previewText = formatThreadLastMessageText(thread.lastMessage);
   const preview = previewText ? formatEmojiString(previewText) : "";
   const timeText = formatShortTime(thread.lastMessage?.createdAt);
-  const showSender = shouldShowGroupPreviewSender(thread);
+  const showSender = Boolean(previewSender && shouldShowGroupPreviewSender(thread));
 
   return (
-    <button
-      type="button"
-      data-testid={`thread-row-${thread.id}`}
-      onClick={() => onSelect(thread)}
-      onContextMenu={(e) => onContextMenu(e, thread)}
-      className={`flex h-[64px] w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left transition-colors ${
-        selected ? "bg-side-sel" : thread.pinned ? "bg-side-pin hover:bg-side-hover" : "hover:bg-side-hover"
-      } ${flashing ? "pro-row-flash" : ""}`}
-    >
-      <div className="relative shrink-0">
-        {isGroupThread(thread) ? (
-          <GroupAvatar accountId={accountId} groupId={thread.id} name={title} members={thread.avatarMembers} size={40} />
-        ) : (
-          <ProAvatar accountId={accountId} username={thread.id} name={title} size={40} />
-        )}
-        {badge > 0 &&
-          (thread.muted ? (
-            <span
-              data-testid={`thread-badge-${thread.id}`}
-              data-badge-kind="dot"
-              className="absolute -top-[3px] -right-[3px] h-[9px] w-[9px] rounded-full bg-badge shadow-[0_0_0_1.5px_var(--side)]"
-            />
+    <div className="w-full">
+      {dividerBefore && <div data-testid="pinned-divider" className="mx-2.5 my-1 h-px bg-line-2" />}
+      <button
+        type="button"
+        data-testid={`thread-row-${thread.id}`}
+        data-pinned={thread.pinned ? "true" : "false"}
+        data-folded={thread.folded ? "true" : "false"}
+        onClick={() => onSelect(thread)}
+        onContextMenu={(e) => onContextMenu(e, thread)}
+        className={`flex h-[64px] w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left transition-colors ${
+          selected ? "bg-side-sel" : thread.pinned ? "bg-side-pin hover:bg-side-hover" : "hover:bg-side-hover"
+        } ${flashing ? "pro-row-flash" : ""}`}
+      >
+        <div className="relative shrink-0">
+          {isGroupThread(thread) ? (
+            <GroupAvatar accountId={accountId} groupId={thread.id} name={title} members={thread.avatarMembers} size={40} />
           ) : (
-            <span
-              data-testid={`thread-badge-${thread.id}`}
-              data-badge-kind="count"
-              className="tnum absolute -top-[5px] -right-[6px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]"
-            >
-              {badge > 99 ? "99+" : badge}
-            </span>
-          ))}
-      </div>
+            <ProAvatar accountId={accountId} username={thread.id} name={title} size={40} />
+          )}
+          {badge > 0 &&
+            (thread.muted ? (
+              <span
+                data-testid={`thread-badge-${thread.id}`}
+                data-badge-kind="dot"
+                className="absolute -top-[3px] -right-[3px] h-[9px] w-[9px] rounded-full bg-badge shadow-[0_0_0_1.5px_var(--side)]"
+              />
+            ) : (
+              <span
+                data-testid={`thread-badge-${thread.id}`}
+                data-badge-kind="count"
+                className="tnum absolute -top-[5px] -right-[6px] min-w-[16px] rounded-[8px] bg-badge px-[4.5px] text-center text-[11px] leading-[16px] font-medium text-white shadow-[0_0_0_1.5px_var(--side)]"
+              >
+                {badge > 99 ? "99+" : badge}
+              </span>
+            ))}
+        </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate text-[14px] leading-[20px] font-medium text-ink">{formatEmojiString(title)}</span>
-          {timeText && <time className="tnum shrink-0 text-[11px] text-ink-3">{timeText}</time>}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span data-testid={`thread-title-${thread.id}`} className="min-w-0 flex-1 truncate text-[14px] leading-[20px] font-medium text-ink">
+              {formatEmojiString(title)}
+            </span>
+            {timeText && <time className="tnum shrink-0 text-[11px] text-ink-3">{timeText}</time>}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-[18px] text-ink-2">
+            <span className="min-w-0 flex-1 truncate">
+              {hasDraft && <span className="mr-1 font-medium text-[#e5484d]">[草稿]</span>}
+              {showSender && !hasDraft ? `${previewSender}: ${preview}` : preview || "暂无消息"}
+            </span>
+            {thread.muted && <BellOff className="h-3 w-3 shrink-0 text-ink-3" />}
+            {thread.pinned && <Pin className="h-3 w-3 shrink-0 text-accent-ink/80" />}
+          </div>
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-[18px] text-ink-2">
-          <span className="min-w-0 flex-1 truncate">
-            {hasDraft && <span className="mr-1 font-medium text-[#e5484d]">[草稿]</span>}
-            {showSender && !hasDraft ? `${thread.lastMessage?.senderName}: ${preview}` : preview || "暂无消息"}
-          </span>
-          {thread.muted && <BellOff className="h-3 w-3 shrink-0 text-ink-3" />}
-          {thread.pinned && <Pin className="h-3 w-3 shrink-0 text-ink-3" />}
-        </div>
-      </div>
-    </button>
+      </button>
+    </div>
   );
 });
 
 export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads: NativeThread[] }) {
   usePerfRender("ThreadList");
-  const { connection, activeAccountId } = useConnection();
+  const { connection, activeAccountId, activeAccount, refreshAccounts } = useConnection();
   const queryClient = useQueryClient();
 
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
@@ -118,64 +137,55 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
   const activeThreadId = useUiStore((s) => s.activeThreadId);
   const setActiveThreadId = useUiStore((s) => s.setActiveThreadId);
   const flashThreadId = useUiStore((s) => s.flashThreadId);
-  const showMinimized = useUiStore((s) => s.showMinimized);
-  const setShowMinimized = useUiStore((s) => s.setShowMinimized);
+  const sidebarFolder = useUiStore((s) => s.sidebarFolder);
+  const setSidebarFolder = useUiStore((s) => s.setSidebarFolder);
   const setOmniSearchOpen = useUiStore((s) => s.setOmniSearchOpen);
   const setNewChatModalOpen = useUiStore((s) => s.setNewChatModalOpen);
   const showToast = useUiStore((s) => s.showToast);
 
+  const contactsById = useEntityStore((s) => s.contactsById);
+  const groupsById = useEntityStore((s) => s.groupsById);
+  const groupMembersByRoomId = useEntityStore((s) => s.groupMembersByRoomId);
+  const resolvedPeerNames = useEntityStore((s) => s.resolvedPeerNames);
+
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [syncingContacts, setSyncingContacts] = useState(false);
+  const [syncBannerDismissed, setSyncBannerDismissed] = useState(false);
 
-  const { visibleThreads, foldedThreads, counts } = useMemo(() => {
-    const folded: NativeThread[] = [];
-    const active: NativeThread[] = [];
-    let directCount = 0;
-    let groupCount = 0;
-    let officialCount = 0;
+  const nameContext = useMemo<ThreadNameContext>(
+    () => ({
+      contactsById,
+      groupsById,
+      groupMembersByRoomId,
+      resolvedPeerNames,
+      ownUsername: activeAccount?.username ?? null,
+    }),
+    [activeAccount?.username, contactsById, groupMembersByRoomId, groupsById, resolvedPeerNames],
+  );
 
-    for (const thread of threads) {
-      if (thread.folded) {
-        folded.push(thread);
-        continue;
-      }
-      active.push(thread);
-      if (isOfficialThread(thread)) officialCount += 1;
-      else if (isGroupThread(thread)) groupCount += 1;
-      else directCount += 1;
-    }
-
-    const source = showMinimized ? folded : active;
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = source.filter((thread) => {
-      if (!showMinimized) {
-        if (threadFilter === "direct" && (isGroupThread(thread) || isOfficialThread(thread))) return false;
-        if (threadFilter === "group" && !isGroupThread(thread)) return false;
-        if (threadFilter === "official" && !isOfficialThread(thread)) return false;
-      }
-      if (!q) return true;
-      const hay = `${thread.displayName ?? ""} ${thread.id} ${thread.lastMessage?.text ?? ""}`.toLowerCase();
-      return hay.includes(q);
-    });
-
-    return {
-      visibleThreads: filtered,
-      foldedThreads: folded,
-      counts: {
-        all: active.length,
-        direct: directCount,
-        group: groupCount,
-        official: officialCount,
-      },
-    };
-  }, [threads, showMinimized, threadFilter, searchQuery]);
+  const { entries, foldedThreads, subscriptionThreads, serviceThreads, counts } = useMemo(
+    () =>
+      buildSidebarEntries(threads, {
+        threadFilter,
+        folderView: sidebarFolder,
+        searchQuery,
+        nameContext,
+      }),
+    [nameContext, searchQuery, sidebarFolder, threadFilter, threads],
+  );
 
   const virtualizer = useVirtualizer({
-    count: visibleThreads.length,
+    count: entries.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 64,
+    estimateSize: (index) => (entries[index]?.dividerBefore ? 73 : 64),
     overscan: 6,
+    getItemKey: (index) => {
+      const item = entries[index];
+      if (!item) return index;
+      return item.kind === "folder" ? `folder:${item.folder}` : item.thread.id;
+    },
   });
 
   const handleSelectThread = useCallback(
@@ -200,9 +210,17 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
     [activeAccountId, connection, queryClient, setActiveThreadId],
   );
 
+  const handleOpenFolder = useCallback(
+    (folder: SidebarFolderKind) => {
+      setSearchQuery("");
+      setSidebarFolder(folder);
+    },
+    [setSearchQuery, setSidebarFolder],
+  );
+
   const handleContextMenu = useCallback((e: React.MouseEvent, thread: NativeThread) => {
     e.preventDefault();
-    setMenu({ x: Math.min(e.clientX, window.innerWidth - 190), y: Math.min(e.clientY, window.innerHeight - 210), thread });
+    setMenu({ x: Math.min(e.clientX, window.innerWidth - 196), y: Math.min(e.clientY, window.innerHeight - 210), thread });
   }, []);
 
   const patchLocalThread = useCallback(
@@ -288,12 +306,35 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
     setMenu(null);
     if (!connection || !activeAccountId) return;
     const next = !thread.folded;
+    if (next && !thread.muted) {
+      showToast("请先开启「消息免打扰」后再折叠该会话");
+      return;
+    }
     try {
       await connection.client.setThreadFolded(activeAccountId, thread.id, next);
-      patchLocalThread(thread.id, { folded: next });
-      showToast(next ? "已折叠到折叠群聊" : "已移出折叠群聊");
+      patchLocalThread(thread.id, { folded: next, ...(next ? { pinned: false } : {}) });
+      showToast(next ? "已收起到「折叠的聊天」" : "已移出折叠的聊天");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "折叠操作失败");
+    }
+  };
+
+  const handleManualSyncCatalog = async () => {
+    if (!connection || !activeAccountId || syncingContacts) return;
+    setSyncingContacts(true);
+    try {
+      await Promise.allSettled([connection.client.syncContacts(activeAccountId), connection.client.syncGroups(activeAccountId)]);
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["contacts", activeAccountId] }),
+        queryClient.invalidateQueries({ queryKey: ["groups", activeAccountId] }),
+        queryClient.invalidateQueries({ queryKey: ["threads", activeAccountId] }),
+        refreshAccounts(),
+      ]);
+      showToast("已触发通讯录与群信息同步");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "触发同步失败");
+    } finally {
+      setSyncingContacts(false);
     }
   };
 
@@ -322,17 +363,35 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
     { id: "official", label: "公众号", count: counts.official },
   ];
 
+  const folderTotalCount =
+    sidebarFolder === "minimized"
+      ? foldedThreads.length
+      : sidebarFolder === "subscription"
+        ? subscriptionThreads.length
+        : sidebarFolder === "service"
+          ? serviceThreads.length
+          : 0;
+
+  const showSyncNotice = activeAccount?.loggedIn && activeAccount.contactSyncReady === false && !syncBannerDismissed && !sidebarFolder;
+
   return (
     <aside data-testid="thread-sidebar" style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r border-line bg-side">
       {/* Compact 52px top search bar matching macOS Overlay titlebar */}
       <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2 px-3 pl-[18px]">
-        {showMinimized ? (
+        {sidebarFolder ? (
           <button
             type="button"
-            onClick={() => setShowMinimized(false)}
+            data-testid="folder-back-btn"
+            onClick={() => {
+              setSearchQuery("");
+              setSidebarFolder(null);
+            }}
             className="flex items-center gap-1 text-[13px] font-medium text-ink hover:text-accent-ink"
           >
-            <ChevronLeft className="h-4 w-4" /> 折叠群聊 ({foldedThreads.length})
+            <ChevronLeft className="h-4 w-4" />
+            <span>
+              {FOLDER_TITLES[sidebarFolder]} ({folderTotalCount})
+            </span>
           </button>
         ) : (
           <>
@@ -374,8 +433,53 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
         )}
       </div>
 
+      {/* Sub-folder quick search input */}
+      {sidebarFolder && (
+        <div className="px-2.5 pb-2">
+          <div className="flex h-[28px] items-center gap-1.5 rounded-[7px] bg-field px-2 text-[12px] text-ink-3">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <input
+              data-testid="folder-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={`搜索${FOLDER_TITLES[sidebarFolder]}…`}
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-ink placeholder:text-ink-3 focus:outline-none"
+            />
+            {searchQuery && (
+              <button type="button" onClick={() => setSearchQuery("")} className="text-ink-3 hover:text-ink">
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Subtle contactSyncReady === false hint */}
+      {showSyncNotice && (
+        <div
+          data-testid="contact-sync-banner"
+          className="mx-2 mb-1.5 flex shrink-0 items-center gap-1.5 rounded-[7px] border border-line bg-panel px-2 py-1 text-[11px] text-ink-2"
+        >
+          <span className="min-w-0 flex-1 truncate" title="通讯录仍在增量同步中，部分备注、置顶或折叠状态可能尚未补齐">
+            通讯录未完全同步，状态可能滞后
+          </span>
+          <button
+            type="button"
+            disabled={syncingContacts}
+            onClick={() => void handleManualSyncCatalog()}
+            className="flex shrink-0 items-center gap-0.5 rounded bg-soft px-1.5 py-0.5 text-[11px] font-medium text-accent-ink hover:bg-side-hover disabled:opacity-50"
+          >
+            <RefreshCw className={`h-2.5 w-2.5 ${syncingContacts ? "animate-spin" : ""}`} />
+            同步
+          </button>
+          <button type="button" aria-label="关闭同步提示" onClick={() => setSyncBannerDismissed(true)} className="shrink-0 text-ink-3 hover:text-ink">
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       {/* Segmented filter tabs — guaranteed single-line across 240px–380px */}
-      {!showMinimized && (
+      {!sidebarFolder && (
         <div data-testid="thread-filter-bar" className="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto px-2 pb-2">
           {filterTabs.map((tab) => {
             const active = threadFilter === tab.id;
@@ -397,30 +501,18 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
         </div>
       )}
 
-      {/* Folded groups shortcut */}
-      {!showMinimized && foldedThreads.length > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowMinimized(true)}
-          className="mx-1.5 mb-1 flex h-9 shrink-0 items-center gap-2.5 rounded-[8px] px-2.5 text-[12px] text-ink-2 hover:bg-side-hover"
-        >
-          <Archive className="h-4 w-4 text-ink-3" />
-          <span className="flex-1 text-left font-medium text-ink">折叠的群聊</span>
-          <span className="tnum text-[11px] text-ink-3">{foldedThreads.length}</span>
-        </button>
-      )}
-
-      {/* Virtualized conversation list */}
+      {/* Virtualized conversation & synthetic folder list */}
       <div ref={scrollParentRef} data-testid="thread-list-scroll" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {visibleThreads.length === 0 ? (
+        {entries.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-[12px] text-ink-3">暂无匹配会话</div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
             {virtualizer.getVirtualItems().map((vRow) => {
-              const thread = visibleThreads[vRow.index];
+              const entry = entries[vRow.index];
+              if (!entry) return null;
               return (
                 <div
-                  key={thread.id}
+                  key={vRow.key}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -430,14 +522,21 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
                     transform: `translateY(${vRow.start}px)`,
                   }}
                 >
-                  <ThreadRow
-                    accountId={activeAccountId}
-                    thread={thread}
-                    selected={thread.id === activeThreadId}
-                    flashing={thread.id === flashThreadId}
-                    onSelect={handleSelectThread}
-                    onContextMenu={handleContextMenu}
-                  />
+                  {entry.kind === "folder" ? (
+                    <ThreadFolderRow entry={entry} nameContext={nameContext} onOpen={handleOpenFolder} />
+                  ) : (
+                    <ThreadRow
+                      accountId={activeAccountId}
+                      thread={entry.thread}
+                      title={resolveThreadDisplayName(entry.thread, nameContext)}
+                      previewSender={resolveThreadPreviewSenderName(entry.thread, nameContext)}
+                      selected={entry.thread.id === activeThreadId}
+                      flashing={entry.thread.id === flashThreadId}
+                      dividerBefore={entry.dividerBefore}
+                      onSelect={handleSelectThread}
+                      onContextMenu={handleContextMenu}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -464,7 +563,7 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
       {menu && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setMenu(null)} />
-          <div style={{ left: menu.x, top: menu.y }} className="pro-pop pro-shadow-pop fixed z-50 min-w-[172px] rounded-[11px] bg-elev p-1.5 text-[13px]">
+          <div style={{ left: menu.x, top: menu.y }} className="pro-pop pro-shadow-pop fixed z-50 min-w-[184px] rounded-[11px] bg-elev p-1.5 text-[13px]">
             <button
               type="button"
               onClick={() => void handleTogglePin(menu.thread)}
@@ -496,14 +595,17 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
               <MailOpen className="h-3.5 w-3.5 text-ink-2" />
               {threadBadgeCount(menu.thread) > 0 ? "标为已读" : "标为未读"}
             </button>
-            {isGroupThread(menu.thread) && (
+            {(menu.thread.folded === true || canFoldThread(menu.thread)) && (
               <button
                 type="button"
+                data-testid="ctx-toggle-fold"
+                disabled={!menu.thread.folded && !menu.thread.muted}
+                title={!menu.thread.folded && !menu.thread.muted ? "请先开启消息免打扰" : undefined}
                 onClick={() => void handleToggleFold(menu.thread)}
-                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Archive className="h-3.5 w-3.5 text-ink-2" />
-                {menu.thread.folded ? "移出折叠群聊" : "折叠该群聊"}
+                {menu.thread.folded ? "移出折叠的聊天" : menu.thread.muted ? "折叠该聊天" : "折叠（需先免打扰）"}
               </button>
             )}
           </div>
