@@ -1438,6 +1438,22 @@ fn app_menu(
     application.append(quit)?;
     Ok(menu)
 }
+/// Sets or clears the application Dock / taskbar unread badge count (`0` clears it).
+#[tauri::command]
+fn desktop_set_badge(app: tauri::AppHandle, count: u64) -> Result<(), String> {
+    let badge = if count == 0 {
+        None
+    } else {
+        Some(count.min(i64::MAX as u64) as i64)
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .set_badge_count(badge)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Records the language the UI shows, for tray and notification text.
 #[tauri::command]
 async fn desktop_language(
@@ -1601,6 +1617,7 @@ fn main() {
             desktop_select,
             desktop_settings,
             desktop_language,
+            desktop_set_badge,
             desktop_save_local,
             desktop_keep_local_hub,
             desktop_stop_leftover_hub,

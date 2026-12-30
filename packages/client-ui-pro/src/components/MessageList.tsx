@@ -1,0 +1,510 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useQueryClient } from "@tanstack/react-query";
+import { CheckSquare, Copy, Download, Forward, Languages, Loader2, Quote, RotateCcw, Star, X } from "lucide-react";
+import { isFavoritableMessage, isNativeTombstone, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativePage, type NativeThread } from "@agent-wechat/shared";
+import { useConnection } from "../lib/connection-context.tsx";
+import { formatMessageTimestamp, isGroupThread, isSameDayMinuteGap } from "../lib/format.ts";
+import { buildMessageImagePath, resolveDirectMediaUrl } from "../lib/media-url.ts";
+import { usePerfRender } from "../lib/perf-monitor.ts";
+import { useMessagesInfiniteQuery } from "../hooks/use-wechat-queries.ts";
+import { useComposerStore } from "../store/composer-store.ts";
+import { resolveEntityName, useEntityStore } from "../store/entity-store.ts";
+import { useUiStore } from "../store/ui-store.ts";
+import { MessageBubble } from "./MessageBubble.tsx";
+
+type MsgMenuState = {
+  x: number;
+  y: number;
+  message: NativeMessage;
+  selectedText?: string;
+};
+
+type MessagePagesData = {
+  pages: NativePage<NativeMessage>[];
+  pageParams: unknown[];
+};
+
+export const MessageList = memo(function MessageList({ thread }: { thread: NativeThread }) {
+  usePerfRender("MessageList");
+  const { connection, activeAccountId, activeAccount } = useConnection();
+  const queryClient = useQueryClient();
+
+  const threadSearchQuery = useUiStore((s) => s.threadSearchQuery);
+  const multiSelectMode = useUiStore((s) => s.multiSelectMode);
+  const selectedMessageIds = useUiStore((s) => s.selectedMessageIds);
+  const enterMultiSelect = useUiStore((s) => s.enterMultiSelect);
+  const exitMultiSelect = useUiStore((s) => s.exitMultiSelect);
+  const toggleSelectMessage = useUiStore((s) => s.toggleSelectMessage);
+  const openLightbox = useUiStore((s) => s.openLightbox);
+  const openForwardDialog = useUiStore((s) => s.openForwardDialog);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const contactsById = useEntityStore((s) => s.contactsById);
+  const threadsById = useEntityStore((s) => s.threadsById);
+
+  // Only subscribes to pendingSends for this thread (not drafts!), so typing causes ZERO commits here!
+  const pendingSends = useComposerStore((s) => s.pendingSends[thread.id]);
+
+  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useMessagesInfiniteQuery(thread.id);
+
+  // Flatten pages (daemon returns newest-first per page) into chronological oldest->newest order, deduped by id.
+  const messages = useMemo(() => {
+    if (!data?.pages.length) return [];
+    const seen = new Set<string>();
+    const all: NativeMessage[] = [];
+    for (const page of data.pages) {
+      for (const msg of page.items) {
+        if (isNativeTombstone(msg)) continue;
+        if (!seen.has(msg.id)) {
+          seen.add(msg.id);
+          all.push(msg);
+        }
+      }
+    }
+    all.sort((a, b) => {
+      const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+      if (ta !== tb) return ta - tb;
+      return a.id.localeCompare(b.id);
+    });
+    const q = threadSearchQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((m) => (m.body ?? "").toLowerCase().includes(q));
+  }, [data, threadSearchQuery]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickyBottomRef = useRef(true);
+  const initialScrolledThreadRef = useRef<string | null>(null);
+  const prevCountRef = useRef(0);
+  const [menu, setMenu] = useState<MsgMenuState | null>(null);
+
+  const virtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 68,
+    overscan: 6,
+    getItemKey: (index) => messages[index]?.id ?? index,
+  });
+
+  // Stick to bottom on thread switch (after dynamic height measurement settles) or when new messages arrive while anchored near bottom.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || messages.length === 0) return;
+    const isInitialForThread = initialScrolledThreadRef.current !== thread.id;
+    const countIncreased = messages.length > prevCountRef.current;
+    prevCountRef.current = messages.length;
+
+    if (isInitialForThread) {
+      stickyBottomRef.current = true;
+      const scrollEnd = () => {
+        virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      };
+      scrollEnd();
+      const raf = requestAnimationFrame(() => {
+        scrollEnd();
+        requestAnimationFrame(() => {
+          scrollEnd();
+          initialScrolledThreadRef.current = thread.id;
+        });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+
+    if (countIncreased && stickyBottomRef.current) {
+      virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
+      requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+    }
+  }, [messages.length, thread.id, virtualizer]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (initialScrolledThreadRef.current !== thread.id) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickyBottomRef.current = distanceFromBottom < 80;
+
+    if (el.scrollTop < 120 && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage, thread.id]);
+
+  const resolveSender = useCallback(
+    (msg: NativeMessage) => {
+      if (msg.direction === "outgoing") {
+        return activeAccount?.displayName || "我";
+      }
+      return resolveEntityName(msg.senderId, contactsById, threadsById);
+    },
+    [activeAccount?.displayName, contactsById, threadsById],
+  );
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, message: NativeMessage) => {
+    e.preventDefault();
+    const sel = window.getSelection()?.toString().trim();
+    setMenu({
+      x: Math.min(e.clientX, window.innerWidth - 190),
+      y: Math.min(e.clientY, window.innerHeight - 270),
+      message,
+      selectedText: sel && message.body?.includes(sel) && sel.length < message.body.length ? sel : undefined,
+    });
+  }, []);
+
+  const handleOpenImageLightbox = useCallback(
+    (target: NativeMessage, thumb: string, full: string) => {
+      const imageMessages = messages.filter((m) => m.type === WECHAT_MESSAGE_TYPE.IMAGE && !m.recall);
+      const items = imageMessages.map((m) => {
+        const directThumb = connection ? resolveDirectMediaUrl(connection.mediaContext, buildMessageImagePath(m.accountId, m.id, "thumbnail")) : null;
+        const directFull = connection ? resolveDirectMediaUrl(connection.mediaContext, buildMessageImagePath(m.accountId, m.id, "original")) : null;
+        return {
+          id: m.id,
+          title: m.body || "图片",
+          senderName: resolveSender(m),
+          timestamp: formatMessageTimestamp(m.createdAt),
+          thumbSrc: m.id === target.id ? thumb : (directThumb ?? thumb),
+          fullSrc: m.id === target.id ? full : (directFull ?? full),
+          downloadName: `image-${m.id}.jpg`,
+          messageId: m.id,
+        };
+      });
+      const index = Math.max(
+        0,
+        items.findIndex((item) => item.id === target.id),
+      );
+      openLightbox({
+        items: items.length
+          ? items
+          : [
+              {
+                id: target.id,
+                title: target.body || "图片",
+                senderName: resolveSender(target),
+                timestamp: formatMessageTimestamp(target.createdAt),
+                thumbSrc: thumb,
+                fullSrc: full,
+                downloadName: `image-${target.id}.jpg`,
+                messageId: target.id,
+              },
+            ],
+        index,
+      });
+    },
+    [connection, messages, openLightbox, resolveSender],
+  );
+
+  const patchSingleMessage = useCallback(
+    (updated: NativeMessage) => {
+      if (!activeAccountId) return;
+      queryClient.setQueryData<MessagePagesData>(["messages", activeAccountId, thread.id], (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          pages: prev.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) => (item.id === updated.id ? updated : item)),
+          })),
+        };
+      });
+    },
+    [activeAccountId, queryClient, thread.id],
+  );
+
+  const handleCopy = (msg: NativeMessage, selectedText?: string) => {
+    setMenu(null);
+    const text = selectedText || msg.body || "";
+    if (!text) return;
+    void navigator.clipboard?.writeText(text);
+    showToast("已复制到剪贴板");
+  };
+
+  const handleQuote = (msg: NativeMessage, selectedText?: string) => {
+    setMenu(null);
+    useComposerStore.getState().setQuoteFromMessage(thread.id, msg, resolveSender(msg), selectedText);
+  };
+
+  const handleFavorite = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId) return;
+    try {
+      await connection.client.addFavorite(activeAccountId, { messageId: msg.id });
+      showToast("已加入收藏");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "收藏失败");
+    }
+  };
+
+  const handleTranslate = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId) return;
+    try {
+      const translated = await connection.client.translateMessage(activeAccountId, msg.id, "zh_CN");
+      patchSingleMessage({ ...msg, translation: translated });
+      showToast("翻译完成");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "翻译失败");
+    }
+  };
+
+  const handleRecall = async (msg: NativeMessage) => {
+    setMenu(null);
+    if (!connection || !activeAccountId || !msg.serverId) {
+      showToast("该消息不支持撤回");
+      return;
+    }
+    if (msg.type === WECHAT_MESSAGE_TYPE.TEXT && msg.body) {
+      useComposerStore.getState().rememberRecalledText(msg.id, msg.body);
+    }
+    try {
+      await connection.client.recallMessage(activeAccountId, msg.id, msg.serverId, `recall-${crypto.randomUUID()}`);
+      patchSingleMessage({
+        ...msg,
+        body: "[Message recalled]",
+        recall: { replacementText: "你撤回了一条消息", recalledAt: new Date().toISOString() } as NativeMessage["recall"],
+      });
+      showToast("已撤回消息（可点击「重新编辑」）");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "撤回失败");
+    }
+  };
+
+  const handleBatchDownload = async () => {
+    if (!connection || !activeAccountId || !selectedMessageIds.length) return;
+    try {
+      const preview = await connection.client.previewMessageDownload(activeAccountId, {
+        messageIds: selectedMessageIds,
+        sourceThreadId: thread.id,
+      });
+      await connection.client.createMessageDownload(activeAccountId, {
+        messageIds: selectedMessageIds,
+        sourceThreadId: thread.id,
+      });
+      showToast(`已创建批量下载任务（${preview.items.length} 项）`);
+      exitMultiSelect();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "批量下载失败");
+    }
+  };
+
+  const handleBatchRecall = async () => {
+    if (!connection || !activeAccountId || !selectedMessageIds.length) return;
+    const targets = messages
+      .filter((m) => selectedMessageIds.includes(m.id) && m.direction === "outgoing" && m.serverId)
+      .map((m) => ({ messageId: m.id, serverId: m.serverId! }));
+    if (!targets.length) {
+      showToast("所选消息中没有可撤回的本人消息");
+      return;
+    }
+    try {
+      await connection.client.recallMessages(activeAccountId, targets, `batch-recall-${crypto.randomUUID()}`);
+      showToast(`已提交批量撤回（${targets.length} 条）`);
+      exitMultiSelect();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "批量撤回失败");
+    }
+  };
+
+  const isGroup = isGroupThread(thread);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col bg-chat">
+      <div ref={scrollRef} data-testid="message-list-scroll" onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-4">
+        {isFetchingNextPage && (
+          <div className="flex justify-center py-2 text-[12px] text-ink-3">
+            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> 加载更早消息…
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="flex h-full items-center justify-center text-[13px] text-ink-3">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载聊天记录…
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="flex h-full items-center justify-center text-[13px] text-ink-3">
+            {threadSearchQuery ? "没有匹配该关键词的聊天记录" : "暂无聊天记录"}
+          </div>
+        ) : (
+          <div data-testid="virtual-message-container" style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
+            {virtualizer.getVirtualItems().map((vItem) => {
+              const msg = messages[vItem.index];
+              const prev = vItem.index > 0 ? messages[vItem.index - 1] : null;
+              const showTime = isSameDayMinuteGap(prev?.createdAt, msg.createdAt);
+              return (
+                <div
+                  key={vItem.key}
+                  data-index={vItem.index}
+                  ref={virtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${vItem.start}px)`,
+                  }}
+                >
+                  {showTime && msg.createdAt && (
+                    <div className="tnum mt-4 mb-1 text-center text-[11px] text-ink-3">{formatMessageTimestamp(msg.createdAt)}</div>
+                  )}
+                  <MessageBubble
+                    message={msg}
+                    senderName={resolveSender(msg)}
+                    showSenderName={isGroup}
+                    isSelected={selectedMessageIds.includes(msg.id)}
+                    multiSelectMode={multiSelectMode}
+                    onToggleSelect={toggleSelectMessage}
+                    onContextMenu={handleContextMenu}
+                    onOpenImageLightbox={handleOpenImageLightbox}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Optimistic pending sends */}
+        {pendingSends && pendingSends.length > 0 && (
+          <div className="mt-3 space-y-2">
+            {pendingSends.map((pending) => (
+              <div key={pending.localId} className="flex flex-row-reverse items-center gap-2">
+                <div className="pro-bubble pro-bubble-out opacity-80">{pending.text}</div>
+                <span className="text-[11px] text-ink-3">{pending.status === "sending" ? "发送中…" : `失败: ${pending.error ?? ""}`}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Multi-select floating action bar */}
+      {multiSelectMode && (
+        <div className="flex h-[56px] shrink-0 items-center justify-between border-t border-line bg-panel px-5">
+          <span className="tnum text-[13px] font-medium text-ink">已选择 {selectedMessageIds.length} 条消息</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!selectedMessageIds.length}
+              onClick={() => openForwardDialog(selectedMessageIds)}
+              className="flex h-8 items-center gap-1.5 rounded-[7px] bg-soft px-3 text-[12px] font-medium text-ink hover:bg-side-hover disabled:opacity-40"
+            >
+              <Forward className="h-3.5 w-3.5" /> 转发 / 合并转发
+            </button>
+            <button
+              type="button"
+              disabled={!selectedMessageIds.length}
+              onClick={() => void handleBatchDownload()}
+              className="flex h-8 items-center gap-1.5 rounded-[7px] bg-soft px-3 text-[12px] font-medium text-ink hover:bg-side-hover disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" /> 批量下载
+            </button>
+            <button
+              type="button"
+              disabled={!selectedMessageIds.length}
+              onClick={() => void handleBatchRecall()}
+              className="flex h-8 items-center gap-1.5 rounded-[7px] bg-soft px-3 text-[12px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> 批量撤回
+            </button>
+            <button
+              type="button"
+              onClick={exitMultiSelect}
+              className="grid h-8 w-8 place-items-center rounded-[7px] text-ink-2 hover:bg-soft hover:text-ink"
+              title="退出多选"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Message right-click context menu */}
+      {menu && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setMenu(null)} />
+          <div
+            data-testid="message-context-menu"
+            style={{ left: menu.x, top: menu.y }}
+            className="pro-pop pro-shadow-pop fixed z-50 min-w-[172px] rounded-[11px] bg-elev p-1.5 text-[13px]"
+          >
+            {menu.message.body && (
+              <button
+                type="button"
+                onClick={() => handleCopy(menu.message, menu.selectedText)}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+              >
+                <Copy className="h-3.5 w-3.5 text-ink-2" />
+                {menu.selectedText ? "复制选中文本" : "复制"}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="ctx-quote"
+              onClick={() => handleQuote(menu.message, menu.selectedText)}
+              className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+            >
+              <Quote className="h-3.5 w-3.5 text-ink-2" />
+              {menu.selectedText ? "部分引用" : "引用"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const id = menu.message.id;
+                setMenu(null);
+                openForwardDialog([id]);
+              }}
+              className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+            >
+              <Forward className="h-3.5 w-3.5 text-ink-2" /> 转发
+            </button>
+            {isFavoritableMessage(menu.message) && (
+              <button
+                type="button"
+                onClick={() => void handleFavorite(menu.message)}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+              >
+                <Star className="h-3.5 w-3.5 text-ink-2" /> 收藏
+              </button>
+            )}
+            {menu.message.type === WECHAT_MESSAGE_TYPE.TEXT && (
+              <button
+                type="button"
+                onClick={() => void handleTranslate(menu.message)}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+              >
+                <Languages className="h-3.5 w-3.5 text-ink-2" /> 翻译
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const id = menu.message.id;
+                setMenu(null);
+                enterMultiSelect(id);
+              }}
+              className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 hover:bg-soft"
+            >
+              <CheckSquare className="h-3.5 w-3.5 text-ink-2" /> 多选
+            </button>
+            {menu.message.direction === "outgoing" && menu.message.serverId && !menu.message.recall && (
+              <>
+                <div className="my-1 h-px bg-line" />
+                <button
+                  type="button"
+                  data-testid="ctx-recall"
+                  onClick={() => void handleRecall(menu.message)}
+                  className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2.5 text-danger hover:bg-danger/10"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> 撤回
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+});

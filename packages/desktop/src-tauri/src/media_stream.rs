@@ -86,10 +86,28 @@ impl MediaStreamState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageCachePolicy {
+    Passthrough,
+    Avatar,
+    ImmutableImage,
+}
+
+impl ImageCachePolicy {
+    fn default_cache_control(self) -> Option<&'static str> {
+        match self {
+            Self::Passthrough => None,
+            Self::Avatar => Some("private, max-age=300"),
+            Self::ImmutableImage => Some("private, max-age=3600"),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct ParsedProxyRequest {
     connection_id: String,
     hub_path: String,
+    cache_policy: ImageCachePolicy,
 }
 
 #[derive(Clone)]
@@ -177,9 +195,91 @@ fn is_allowed_origin(origin: &str) -> bool {
     }
 }
 
-/// Parse `/<token>/v1/accounts/.../content?connectionId=...`, verifying the
+fn has_forbidden_proxy_encoding(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")
+}
+
+/// Validate read-only hub paths allowed through the loopback proxy:
+/// 1. Media streaming content paths (`validate_media_content_path`),
+/// 2. Read-only avatar and saved-image routes so `WKWebView` can load `<img>`
+///    concurrently via native HTTP with `Cache-Control`/`ETag` support.
+fn validate_proxy_read_path(path: &str) -> std::result::Result<ImageCachePolicy, &'static str> {
+    if crate::files::validate_media_content_path(path).is_ok() {
+        return Ok(ImageCachePolicy::Passthrough);
+    }
+    if path.len() > 4096
+        || path.contains(['#', '\\'])
+        || path.chars().any(char::is_control)
+        || has_forbidden_proxy_encoding(path)
+    {
+        return Err("Invalid proxy path");
+    }
+    let (pathname, query) = match path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path, None),
+    };
+    if query.is_some_and(|q| q.is_empty() || q.contains('?')) {
+        return Err("Invalid proxy path");
+    }
+    let parts: Vec<&str> = pathname.split('/').collect();
+    if parts.len() < 6
+        || !parts[0].is_empty()
+        || parts[1] != "v1"
+        || parts[2] != "accounts"
+        || parts[3].is_empty()
+        || parts.iter().any(|part| *part == "." || *part == "..")
+    {
+        return Err("Invalid proxy path");
+    }
+    // GET /v1/accounts/{a}/avatars/{id}
+    if parts.len() == 6 && parts[4] == "avatars" && !parts[5].is_empty() && query.is_none() {
+        return Ok(ImageCachePolicy::Avatar);
+    }
+    // GET /v1/accounts/{a}/profile/avatar | /v1/accounts/{a}/profile/cover
+    if parts.len() == 6
+        && parts[4] == "profile"
+        && matches!(parts[5], "avatar" | "cover")
+        && query.is_none()
+    {
+        return Ok(ImageCachePolicy::Avatar);
+    }
+    // GET /v1/accounts/{a}/messages/{id}/image[?quality=best|original|standard|thumbnail]
+    if parts.len() == 7 && parts[4] == "messages" && !parts[5].is_empty() && parts[6] == "image" {
+        if let Some(q) = query {
+            if !matches!(
+                q,
+                "quality=best" | "quality=original" | "quality=standard" | "quality=thumbnail"
+            ) {
+                return Err("Invalid proxy path");
+            }
+        }
+        return Ok(ImageCachePolicy::ImmutableImage);
+    }
+    // GET /v1/accounts/{a}/messages/{id}/card-avatar
+    if parts.len() == 7
+        && parts[4] == "messages"
+        && !parts[5].is_empty()
+        && parts[6] == "card-avatar"
+        && query.is_none()
+    {
+        return Ok(ImageCachePolicy::Avatar);
+    }
+    // GET /v1/accounts/{a}/contacts/{id}/remark-image
+    if parts.len() == 7
+        && parts[4] == "contacts"
+        && !parts[5].is_empty()
+        && parts[6] == "remark-image"
+        && query.is_none()
+    {
+        return Ok(ImageCachePolicy::Avatar);
+    }
+    Err("Invalid proxy path")
+}
+
+/// Parse `/<token>/v1/accounts/...?connectionId=...`, verifying the
 /// per-launch token in constant time, stripping `connectionId`, and validating
-/// the remaining hub path against `validate_media_content_path`.
+/// the remaining hub path against `validate_proxy_read_path`.
 fn parse_proxy_request(
     uri: &Uri,
     expected_token: &str,
@@ -222,10 +322,11 @@ fn parse_proxy_request(
     } else {
         format!("/{rest}?{}", forwarded_query.join("&"))
     };
-    crate::files::validate_media_content_path(&hub_path).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let cache_policy = validate_proxy_read_path(&hub_path).map_err(|_| StatusCode::BAD_REQUEST)?;
     Ok(ParsedProxyRequest {
         connection_id,
         hub_path,
+        cache_policy,
     })
 }
 
@@ -267,6 +368,7 @@ async fn handle_proxy_request(
     let if_range = header_str("if-range");
     let if_none_match = header_str("if-none-match");
 
+    let cache_policy = parsed.cache_policy;
     let resolved = match resolver(parsed.connection_id, parsed.hub_path).await {
         Ok(resolved) => resolved,
         Err(status) => return Ok(empty_response(status)),
@@ -306,6 +408,7 @@ async fn handle_proxy_request(
         .status(status)
         .header("referrer-policy", "no-referrer")
         .header("x-content-type-options", "nosniff");
+    let mut has_cache_control = false;
     for name in [
         "content-type",
         "accept-ranges",
@@ -315,12 +418,20 @@ async fn handle_proxy_request(
         "content-length",
     ] {
         if let Some(val) = upstream.headers().get(name) {
+            if name == "cache-control" {
+                has_cache_control = true;
+            }
             if let (Ok(hname), Ok(hval)) = (
                 HeaderName::from_bytes(name.as_bytes()),
                 HeaderValue::from_bytes(val.as_bytes()),
             ) {
                 out = out.header(hname, hval);
             }
+        }
+    }
+    if !has_cache_control && (status.is_success() || status == StatusCode::NOT_MODIFIED) {
+        if let Some(default_cc) = cache_policy.default_cache_control() {
+            out = out.header("cache-control", default_cc);
         }
     }
 
@@ -538,6 +649,7 @@ mod tests {
                 hub_path:
                     "/v1/accounts/one/moments/9000000000000000001/media/0/content?variant=full"
                         .into(),
+                cache_policy: ImageCachePolicy::Passthrough,
             }
         );
 
@@ -551,6 +663,7 @@ mod tests {
             ParsedProxyRequest {
                 connection_id: "hub-2".into(),
                 hub_path: "/v1/accounts/one/media/asset_1/content?representation=preview".into(),
+                cache_policy: ImageCachePolicy::Passthrough,
             }
         );
 
@@ -803,6 +916,152 @@ mod tests {
         let body = get.bytes().await.unwrap();
         assert_eq!(body.len(), payload_len);
         assert!(body.iter().all(|&b| b == 0x5A));
+
+        server_cancel.cancel();
+    }
+
+    #[test]
+    fn parse_proxy_request_allows_readonly_avatar_and_image_routes_and_rejects_traversal_or_writes()
+    {
+        let tok = "c".repeat(64);
+        let allowed = [
+            (
+                format!("/{tok}/v1/accounts/one/avatars/wxid_alice?connectionId=local"),
+                "/v1/accounts/one/avatars/wxid_alice",
+                ImageCachePolicy::Avatar,
+            ),
+            (
+                format!("/{tok}/v1/accounts/one/profile/avatar?connectionId=local"),
+                "/v1/accounts/one/profile/avatar",
+                ImageCachePolicy::Avatar,
+            ),
+            (
+                format!("/{tok}/v1/accounts/one/profile/cover?connectionId=local"),
+                "/v1/accounts/one/profile/cover",
+                ImageCachePolicy::Avatar,
+            ),
+            (
+                format!("/{tok}/v1/accounts/one/messages/msg_1/image?connectionId=local"),
+                "/v1/accounts/one/messages/msg_1/image",
+                ImageCachePolicy::ImmutableImage,
+            ),
+            (
+                format!(
+                    "/{tok}/v1/accounts/one/messages/msg_1/image?quality=thumbnail&connectionId=local"
+                ),
+                "/v1/accounts/one/messages/msg_1/image?quality=thumbnail",
+                ImageCachePolicy::ImmutableImage,
+            ),
+            (
+                format!(
+                    "/{tok}/v1/accounts/one/messages/msg_1/image?quality=original&connectionId=local"
+                ),
+                "/v1/accounts/one/messages/msg_1/image?quality=original",
+                ImageCachePolicy::ImmutableImage,
+            ),
+            (
+                format!("/{tok}/v1/accounts/one/messages/msg_1/card-avatar?connectionId=local"),
+                "/v1/accounts/one/messages/msg_1/card-avatar",
+                ImageCachePolicy::Avatar,
+            ),
+            (
+                format!(
+                    "/{tok}/v1/accounts/one/contacts/wxid_alice/remark-image?connectionId=local"
+                ),
+                "/v1/accounts/one/contacts/wxid_alice/remark-image",
+                ImageCachePolicy::Avatar,
+            ),
+        ];
+        for (raw, expected_path, expected_policy) in allowed {
+            let uri: Uri = raw.parse().unwrap();
+            assert_eq!(
+                parse_proxy_request(&uri, &tok).unwrap(),
+                ParsedProxyRequest {
+                    connection_id: "local".into(),
+                    hub_path: expected_path.into(),
+                    cache_policy: expected_policy,
+                },
+                "{raw}"
+            );
+        }
+
+        let rejected = [
+            // Write / mutation / sensitive endpoints must never be whitelisted.
+            format!("/{tok}/v1/accounts/one/avatars/wxid_alice/refresh?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/sends?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/uploads?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/messages/msg_1/recall?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/profile/qr-code?connectionId=local"),
+            // Invalid query params on image/avatar routes.
+            format!("/{tok}/v1/accounts/one/avatars/wxid_alice?refresh=1&connectionId=local"),
+            format!(
+                "/{tok}/v1/accounts/one/messages/msg_1/image?quality=evil&connectionId=local"
+            ),
+            // Path traversal attempts.
+            format!("/{tok}/v1/accounts/one/avatars/../sends?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/avatars/%2e%2e/sends?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/messages/..%2f..%2fsends/image?connectionId=local"),
+            format!("/{tok}/v1/accounts/one/profile/avatar%00.png?connectionId=local"),
+        ];
+        for bad in rejected {
+            let uri: Uri = bad.parse().unwrap();
+            assert_eq!(
+                parse_proxy_request(&uri, &tok).unwrap_err(),
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn proxy_serves_avatar_with_cache_control_and_rejects_post() {
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = upstream.accept().await.unwrap();
+            let mut buf = vec![0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("GET /v1/accounts/one/avatars/wxid_alice HTTP/1.1"));
+            let body = [0x89u8, 0x50, 0x4E, 0x47];
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nETag: \"av-1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            sock.write_all(hdr.as_bytes()).await.unwrap();
+            sock.write_all(&body).await.unwrap();
+            let _ = sock.shutdown().await;
+        });
+
+        let (base_url, _port, _tok, server_cancel) = spawn_test_proxy(
+            format!("http://{upstream_addr}"),
+            "secret-hub-key",
+            CancellationToken::new(),
+        )
+        .await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let post = client
+            .post(format!(
+                "{base_url}/v1/accounts/one/avatars/wxid_alice?connectionId=conn-1"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post.status(), 405);
+
+        let get = client
+            .get(format!(
+                "{base_url}/v1/accounts/one/avatars/wxid_alice?connectionId=conn-1"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get.status(), 200);
+        assert_eq!(get.headers()["content-type"], "image/png");
+        assert_eq!(get.headers()["etag"], "\"av-1\"");
+        assert_eq!(get.headers()["cache-control"], "private, max-age=300");
+        assert_eq!(get.bytes().await.unwrap().as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
 
         server_cancel.cancel();
     }

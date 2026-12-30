@@ -1,0 +1,382 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --color-side: var(--side);
+  --color-side-hover: var(--side-hover);
+  --color-side-sel: var(--side-sel);
+  --color-side-pin: var(--side-pin);
+  --color-chat: var(--chat);
+  --color-panel: var(--panel);
+  --color-elev: var(--elev);
+  --color-field: var(--field);
+  --color-soft: var(--soft);
+  --color-soft-2: var(--soft-2);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-inv: var(--ink-inv);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-bub-in: var(--bub-in);
+  --color-bub-in-ink: var(--bub-in-ink);
+  --color-bub-out: var(--bub-out);
+  --color-bub-out-ink: var(--bub-out-ink);
+  --color-quote: var(--quote);
+  --color-link: var(--link);
+  --color-badge: var(--badge);
+  --color-danger: var(--danger);
+}
+
+/* =========================================================
+   client-ui-pro · Design Tokens
+   Default theme: macOS Graphite (graphite)
+   Optional theme: Fresh Green (green)
+   Zero backdrop-filter across the entire app for WKWebView speed.
+   ========================================================= */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --rail-w: 58px;
+  --side-w: 272px;
+  --band: 52px;
+  --composer-h: 156px;
+  --msg-font-size: 14px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 180ms;
+  --badge: #fa5151;
+  --badge-ink: #ffffff;
+  --transfer-a: #fba544;
+  --transfer-b: #f38b26;
+  --packet-a: #f6624e;
+  --packet-b: #e5463a;
+  --gold: #f8d79a;
+  --danger: #f04438;
+}
+
+/* ---------- macOS 石墨 · 浅色 (DEFAULT) ---------- */
+[data-theme="graphite"][data-mode="light"],
+:root {
+  color-scheme: light;
+  --side: #f3f3f5;
+  --side-hover: #e9e9ec;
+  --side-sel: #dcdde2;
+  --side-pin: #ececef;
+  --chat: #ffffff;
+  --panel: #ffffff;
+  --elev: #ffffff;
+  --field: #e6e6ea;
+  --soft: #ededf0;
+  --soft-2: #f6f6f8;
+  --line: rgba(0, 0, 0, 0.07);
+  --line-2: rgba(0, 0, 0, 0.12);
+  --ink: #18181b;
+  --ink-2: #5c5d63;
+  --ink-3: #707177;
+  --ink-inv: #ffffff;
+  --accent: #2f6feb;
+  --accent-ink: #2459c9;
+  --accent-soft: rgba(47, 111, 235, 0.1);
+  --accent-fg: #ffffff;
+  --bub-in: #f0f0f3;
+  --bub-in-ink: #18181b;
+  --bub-out: #2d3038;
+  --bub-out-ink: #f4f5f7;
+  --bub-shadow: none;
+  --quote: #f0f0f3;
+  --link: #2459c9;
+  --mark: rgba(47, 111, 235, 0.18);
+  --shadow-pop: 0 14px 44px rgba(17, 17, 26, 0.14), 0 2px 6px rgba(17, 17, 26, 0.06), 0 0 0 0.5px rgba(17, 17, 26, 0.1);
+  --overlay: rgba(16, 16, 20, 0.3);
+  --av-bg: #e1e1e5;
+  --rail-ico: #6a6b72;
+  --rail-on: #18181b;
+  --pri-btn-bg: #18181b;
+  --pri-btn-fg: #ffffff;
+}
+
+/* ---------- macOS 石墨 · 深色 ---------- */
+[data-theme="graphite"][data-mode="dark"] {
+  color-scheme: dark;
+  --side: #1c1c1f;
+  --side-hover: #252529;
+  --side-sel: #303036;
+  --side-pin: #232327;
+  --chat: #141416;
+  --panel: #1f1f22;
+  --elev: #26262a;
+  --field: #2a2a2f;
+  --soft: #26262a;
+  --soft-2: #1b1b1e;
+  --line: rgba(255, 255, 255, 0.065);
+  --line-2: rgba(255, 255, 255, 0.11);
+  --ink: #ededf0;
+  --ink-2: #a2a3aa;
+  --ink-3: #8b8c93;
+  --ink-inv: #111111;
+  --accent: #7c93ff;
+  --accent-ink: #9daeff;
+  --accent-soft: rgba(124, 147, 255, 0.14);
+  --accent-fg: #0d1020;
+  --bub-in: #232327;
+  --bub-in-ink: #ededf0;
+  --bub-out: #e8e8ec;
+  --bub-out-ink: #141416;
+  --bub-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --quote: #1f1f23;
+  --link: #9daeff;
+  --mark: rgba(124, 147, 255, 0.26);
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --overlay: rgba(0, 0, 0, 0.52);
+  --av-bg: #323237;
+  --rail-ico: #8f9097;
+  --rail-on: #f2f2f5;
+  --pri-btn-bg: #ededf0;
+  --pri-btn-fg: #141416;
+}
+
+/* ---------- 清爽绿 · 浅色 ---------- */
+[data-theme="green"][data-mode="light"] {
+  color-scheme: light;
+  --side: #f6f6f7;
+  --side-hover: #ececee;
+  --side-sel: #dfdfe2;
+  --side-pin: #eeeef0;
+  --chat: #efeff1;
+  --panel: #ffffff;
+  --elev: #ffffff;
+  --field: #e8e8eb;
+  --soft: #e9e9ec;
+  --soft-2: #f4f4f6;
+  --line: rgba(0, 0, 0, 0.075);
+  --line-2: rgba(0, 0, 0, 0.12);
+  --ink: #1a1a1c;
+  --ink-2: #5f5f65;
+  --ink-3: #727278;
+  --ink-inv: #ffffff;
+  --accent: #07c160;
+  --accent-ink: #05803f;
+  --accent-soft: rgba(7, 193, 96, 0.12);
+  --accent-fg: #ffffff;
+  --bub-in: #ffffff;
+  --bub-in-ink: #1a1a1c;
+  --bub-out: #95ec69;
+  --bub-out-ink: #0f1c09;
+  --bub-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
+  --quote: #e3e3e6;
+  --link: #3b5b8c;
+  --mark: rgba(7, 193, 96, 0.22);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --overlay: rgba(20, 20, 22, 0.32);
+  --av-bg: #dcdce0;
+  --rail-ico: #6e6e74;
+  --rail-on: #07c160;
+  --pri-btn-bg: #07c160;
+  --pri-btn-fg: #ffffff;
+}
+
+/* ---------- 清爽绿 · 深色 ---------- */
+[data-theme="green"][data-mode="dark"] {
+  color-scheme: dark;
+  --side: #212123;
+  --side-hover: #2a2a2d;
+  --side-sel: #36363a;
+  --side-pin: #28282b;
+  --chat: #19191b;
+  --panel: #252528;
+  --elev: #2b2b2e;
+  --field: #2e2e31;
+  --soft: #2e2e31;
+  --soft-2: #232326;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.12);
+  --ink: #ececef;
+  --ink-2: #a6a6ad;
+  --ink-3: #8d8d94;
+  --ink-inv: #111111;
+  --accent: #2bc46b;
+  --accent-ink: #4bd688;
+  --accent-soft: rgba(43, 196, 107, 0.16);
+  --accent-fg: #06180d;
+  --bub-in: #2b2b2e;
+  --bub-in-ink: #ececef;
+  --bub-out: #3eb575;
+  --bub-out-ink: #04140a;
+  --bub-shadow: none;
+  --quote: #2a2a2d;
+  --link: #8fb4ea;
+  --mark: rgba(43, 196, 107, 0.3);
+  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --av-bg: #3a3a3e;
+  --rail-ico: #9a9aa1;
+  --rail-on: #2bc46b;
+  --pri-btn-bg: #2bc46b;
+  --pri-btn-fg: #06180d;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink);
+    background: var(--chat);
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: 0;
+    user-select: none;
+  }
+
+  button,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+    letter-spacing: 0;
+  }
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+:hover::-webkit-scrollbar-thumb {
+  background-color: var(--line-2);
+}
+
+/* Message bubbles: Graphite uses asymmetric 16px/5px without tails; Green uses 8px with classic tail */
+.pro-bubble {
+  position: relative;
+  padding: 8px 13px;
+  border-radius: 16px;
+  background: var(--bub-in);
+  color: var(--bub-in-ink);
+  box-shadow: var(--bub-shadow);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--msg-font-size);
+  line-height: 1.5;
+  min-height: 36px;
+}
+
+.pro-bubble-in {
+  border-top-left-radius: 5px;
+}
+
+.pro-bubble-out {
+  background: var(--bub-out);
+  color: var(--bub-out-ink);
+  border-top-right-radius: 5px;
+}
+
+[data-theme="green"] .pro-bubble {
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+[data-theme="green"] .pro-bubble::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  transform: rotate(45deg);
+  border-radius: 1.5px;
+}
+
+[data-theme="green"] .pro-bubble-in::before {
+  left: -4px;
+}
+
+[data-theme="green"] .pro-bubble-out::before {
+  right: -4px;
+}
+
+.pro-transfer-card {
+  background: linear-gradient(135deg, var(--transfer-a), var(--transfer-b));
+  color: #ffffff;
+}
+
+.pro-packet-card {
+  background: linear-gradient(135deg, var(--packet-a), var(--packet-b));
+  color: #ffffff;
+}
+
+.pro-money-done {
+  opacity: 0.6;
+}
+
+[data-mode="dark"] .pro-money-done {
+  opacity: 0.5;
+}
+
+.pro-shadow-pop {
+  box-shadow: var(--shadow-pop);
+}
+
+@keyframes pro-flash {
+  0%,
+  40% {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 transparent;
+  }
+}
+
+.pro-row-flash {
+  animation: pro-flash 1s var(--ease);
+}
+
+@keyframes pro-slide-in {
+  from {
+    transform: translateX(26px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.pro-drawer-in {
+  animation: pro-slide-in 240ms var(--ease);
+}
+
+@keyframes pro-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.pro-pop {
+  animation: pro-pop 160ms var(--ease);
+}
