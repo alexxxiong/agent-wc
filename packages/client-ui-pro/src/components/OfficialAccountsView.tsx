@@ -6,6 +6,7 @@ import type { OfficialAccountMenuItem } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
+import { MarkdownArticleBody } from "./MarkdownArticleBody.tsx";
 
 export const OfficialAccountsView = memo(function OfficialAccountsView() {
   const { connection, activeAccountId } = useConnection();
@@ -465,48 +466,7 @@ export const OfficialAccountsView = memo(function OfficialAccountsView() {
                     </a>
                   )}
                 </div>
-                <div className="mt-6 space-y-3 text-[16px] leading-[1.85] text-ink select-text">
-                  {articleQuery.data.markdown.split(/\n{2,}/).map((block, idx) => {
-                    const trimmedBlock = block.trim();
-                    if (!trimmedBlock) return null;
-                    if (trimmedBlock.startsWith("## ")) {
-                      return (
-                        <h2 key={idx} className="pt-3 text-[18px] font-semibold text-ink">
-                          {trimmedBlock.slice(3)}
-                        </h2>
-                      );
-                    }
-                    if (trimmedBlock.startsWith("# ")) {
-                      return (
-                        <h2 key={idx} className="pt-3 text-[19px] font-semibold text-ink">
-                          {trimmedBlock.slice(2)}
-                        </h2>
-                      );
-                    }
-                    if (trimmedBlock.startsWith("![")) {
-                      const alt = trimmedBlock.match(/^!\[([^\]]*)\]/)?.[1] || "文章配图";
-                      return (
-                        <div key={idx} className="rounded-[9px] border border-line bg-soft-2 px-3.5 py-2.5 text-[13px] text-ink-2">
-                          [配图] {alt}
-                        </div>
-                      );
-                    }
-                    if (trimmedBlock.split("\n").every((l) => l.trim().startsWith("- "))) {
-                      return (
-                        <ul key={idx} className="list-disc space-y-1 pl-5">
-                          {trimmedBlock.split("\n").map((l, li) => (
-                            <li key={li}>{l.trim().slice(2)}</li>
-                          ))}
-                        </ul>
-                      );
-                    }
-                    return (
-                      <p key={idx} className="whitespace-pre-wrap">
-                        {trimmedBlock.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1")}
-                      </p>
-                    );
-                  })}
-                </div>
+                <MarkdownArticleBody markdown={articleQuery.data.markdown} />
               </article>
             ) : null
           ) : (

@@ -6,6 +6,7 @@ import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
+import { MarkdownArticleBody } from "./MarkdownArticleBody.tsx";
 
 export function GroupNoteDialog() {
   const modal = useUiStore((s) => s.groupNoteModal);
@@ -716,7 +717,7 @@ export function ArticleReaderModal() {
                 {article.author && <span>{article.author}</span>}
                 {article.publishedAt && <time className="tnum">{article.publishedAt}</time>}
               </div>
-              <div className="space-y-4 whitespace-pre-wrap text-[16px] leading-[1.85] text-ink">{article.markdown || "（文章正文为空）"}</div>
+              <MarkdownArticleBody markdown={article.markdown || ""} />
             </article>
           ) : null}
         </div>

@@ -5,8 +5,10 @@
   "version": "4.18.0",
   "identifier": "io.github.thisnick.agent-wechat",
   "build": {
-    "beforeBuildCommand": "pnpm --filter @agent-wechat/client-ui build",
-    "frontendDist": "../../client-ui/dist"
+    "beforeDevCommand": "pnpm --filter @agent-wechat/client-ui-pro dev",
+    "devUrl": "http://127.0.0.1:5178",
+    "beforeBuildCommand": "pnpm --filter @agent-wechat/client-ui-pro build",
+    "frontendDist": "../../client-ui-pro/dist"
   },
   "app": {
     "windows": [
@@ -14,10 +16,16 @@
         "label": "main",
         "dragDropEnabled": false,
         "title": "AgentWechat",
-        "width": 1120,
-        "height": 800,
-        "minWidth": 420,
-        "minHeight": 560
+        "width": 1240,
+        "height": 840,
+        "minWidth": 680,
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 20
+        }
       }
     ],
     "security": {
