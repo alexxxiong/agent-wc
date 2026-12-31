@@ -176,7 +176,7 @@ pub(crate) fn raw(row: &Row<'_>) -> rusqlite::Result<RawFields> {
     }
     Ok(out)
 }
-fn text(r: &RawFields, k: &str) -> Option<String> {
+pub(crate) fn text(r: &RawFields, k: &str) -> Option<String> {
     match r.get(k) {
         Some(SqlValue::Text(s)) => Some(s.clone()),
         _ => None,
@@ -206,7 +206,7 @@ fn blob(r: &RawFields, k: &str) -> Result<Option<Vec<u8>>> {
         _ => Ok(None),
     }
 }
-fn label(r: &RawFields, username: &str) -> String {
+pub(crate) fn label(r: &RawFields, username: &str) -> String {
     text(r, "remark")
         .filter(|s| !s.is_empty())
         .or_else(|| text(r, "nick_name").filter(|s| !s.is_empty()))
@@ -1642,7 +1642,6 @@ mod batch_lookup_tests {
             "wrong_type",
             "left@chatroom",
             "not_group@chatroom",
-            "filehelper",
             "weixin",
             "gh_service",
             "notification_messages",
@@ -1653,6 +1652,10 @@ mod batch_lookup_tests {
         for name in unknown {
             assert_eq!(states.get(&name).copied().flatten(), None, "{name}");
         }
+        assert_eq!(
+            reader.thread_pinned(&["filehelper".into()]).unwrap()["filehelper"],
+            Some(true)
+        );
         assert!(reader.thread_pinned(&[]).unwrap().is_empty());
         assert!(matches!(
             reader.thread_pinned(&vec!["peer".into(); 201]),

@@ -279,6 +279,7 @@ pub fn apply_contact_pin_patch(
     };
     let ordinary = if username.ends_with("@chatroom") {
         crate::reader::thread_previews::joined_group(&fields, Some(flag))
+            || (!pinned && crate::pinned_fallback::group_unpinnable_fallback(&fields, flag))
     } else {
         crate::reader::thread_previews::clawbot_chat(username)
             || crate::reader::thread_previews::ordinary_direct_chat(username, &fields, Some(flag))
@@ -300,6 +301,10 @@ pub fn apply_contact_pin_patch(
         )
         .optional()?;
     let Some(existing_sort) = existing_sort else {
+        if !pinned {
+            drop(session_tx);
+            return crate::pinned_fallback::clear_contact_pin_without_session(contact_tx, id, flag);
+        }
         return Ok(None);
     };
     let transition = (flag & 0x800 != 0) != pinned;

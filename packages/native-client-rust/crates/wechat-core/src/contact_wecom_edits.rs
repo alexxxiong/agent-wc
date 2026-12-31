@@ -193,7 +193,8 @@ impl Core {
         );
         if flag == ContactFlag::Pin {
             ensure!(
-                reader.thread_exists(username)?,
+                reader.thread_exists(username)?
+                    || (!on && saved_flag(&contact)? & ContactFlag::Pin.bit() != 0),
                 codes::THREAD_SESSION_UNAVAILABLE
             );
         }

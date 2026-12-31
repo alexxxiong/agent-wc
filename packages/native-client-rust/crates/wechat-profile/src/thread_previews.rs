@@ -54,20 +54,7 @@ impl ProfileReader {
         for row in rows {
             let fields = row?;
             let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
-            let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
-            let ordinary = if name.ends_with("@chatroom") {
-                joined_group(&fields, flag)
-            } else if openim_chat(&name, &fields) || clawbot_chat(&name) {
-                // A WeCom or ClawBot chat keeps its pin in the same bit,
-                // whether or not the contact is a saved friend.
-                true
-            } else {
-                ordinary_direct_chat(&name, &fields, flag)
-                    || followed_official_account_chat(&name, &fields, flag)
-            };
-            let value = (ordinary && contact_not_deleted(&fields))
-                .then(|| flag.map(|flag| flag & 0x800 != 0))
-                .flatten();
+            let value = crate::pinned_fallback::pinned_from_contact_row(&name, &fields);
             pinned.insert(name, value);
         }
         Ok(pinned)
@@ -286,7 +273,7 @@ pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
 
 /// A WeCom (`@openim`) chat: a saved WeCom contact (local type 5) or someone
 /// met in a group (6).
-fn openim_chat(name: &str, fields: &RawFields) -> bool {
+pub(crate) fn openim_chat(name: &str, fields: &RawFields) -> bool {
     name.ends_with("@openim") && matches!(num(fields, "local_type"), Some(5 | 6))
 }
 

@@ -85,6 +85,7 @@ mod owned_reader;
 mod pats;
 mod payments;
 mod peer_metadata;
+mod pinned_fallback;
 mod projection;
 mod reader;
 mod reader_message_search;

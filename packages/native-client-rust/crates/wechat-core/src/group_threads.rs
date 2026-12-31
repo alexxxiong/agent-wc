@@ -62,7 +62,8 @@ impl Core {
                     // client removes it from Contacts; see joined_group.
                     && matches!(contact.local_type, Some(1..=3))
                     && contact_not_deleted(&contact.raw_fields)
-                    && integer(&contact.raw_fields, "is_in_chat_room") == Some(1),
+                    && (integer(&contact.raw_fields, "is_in_chat_room") == Some(1)
+                        || Self::group_unpin_membership_fallback(&contact.raw_fields, action)),
                 codes::ORDINARY_GROUP_REQUIRED
             );
             let flag =
@@ -70,7 +71,7 @@ impl Core {
             minimized = flag & GROUP_FOLDED != 0;
         }
         match action {
-            GroupMutation::Pin { .. } => {
+            GroupMutation::Pin { pinned, .. } => {
                 let reader = self.profile_reader_owned(account)?;
                 ensure!(
                     reader
@@ -82,7 +83,8 @@ impl Core {
                     codes::ORDINARY_THREAD_REQUIRED
                 );
                 ensure!(
-                    reader.thread_exists(target)?,
+                    reader.thread_exists(target)?
+                        || Self::allow_sessionless_unpin(&reader, target, *pinned)?,
                     codes::THREAD_SESSION_UNAVAILABLE
                 );
             }

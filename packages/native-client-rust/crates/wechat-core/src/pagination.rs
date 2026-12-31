@@ -604,6 +604,13 @@ impl Core {
             }
         }
         if kind == "threads" {
+            self.append_pinned_fallback_threads(
+                account,
+                reader,
+                &mut result,
+                &mut thread_order,
+                &mut encoded_bytes,
+            )?;
             // Read every canonical session page before selecting the public
             // page: an older pinned thread can occur after the reader's first
             // 200 rows. Preview enrichment still runs only for returned rows.

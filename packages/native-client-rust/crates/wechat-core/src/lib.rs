@@ -152,6 +152,7 @@ mod native_compat_tests;
 mod own_profile;
 mod own_profile_types;
 mod pagination;
+mod pinned_fallback;
 mod text_status_types;
 mod unsafe_projections_types;
 mod unsafe_pushes_types;
