@@ -4,6 +4,7 @@ import { NativeApiError, type LoginStrategy } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { classifyLoginOperation, formatQrRemaining } from "../lib/login-state.ts";
 import { isDesktop } from "../lib/tauri-bridge.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
 export function OnboardingScreen() {
@@ -294,7 +295,7 @@ export function OnboardingScreen() {
   return (
     <div className="flex h-full w-full flex-col bg-chat text-ink">
       {/* macOS Overlay titlebar drag bar */}
-      <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-5 pl-[84px]">
+      <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-5 pl-[84px]">
         <div className="flex items-center gap-2 text-[14px] font-semibold">
           <img src="/brand-icon.png" alt="AgentWechat" className="h-6 w-6 shrink-0" />
           <span>AgentWechat</span>

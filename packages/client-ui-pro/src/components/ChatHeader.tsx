@@ -6,6 +6,7 @@ import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { isGroupThread } from "../lib/format.ts";
 import { resolveThreadDisplayName } from "../lib/thread-organization.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { resolveEffectiveMode, useUiStore } from "../store/ui-store.ts";
 import { CallMiniCapsule } from "./CallControls.tsx";
@@ -78,7 +79,7 @@ export const ChatHeader = memo(function ChatHeader({
 
   return (
     <header className="shrink-0 border-b border-line bg-chat">
-      <div data-tauri-drag-region className="flex h-[52px] items-center gap-2 px-4 pl-[22px]">
+      <div {...dragRegionProps} data-testid="chat-header-drag-bar" className="flex h-[52px] items-center gap-2 px-4 pl-[22px]">
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <h2 data-testid="chat-header-title" className="truncate text-[15px] leading-[20px] font-semibold text-ink">
             {title}

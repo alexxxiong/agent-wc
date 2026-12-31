@@ -21,6 +21,7 @@ import {
 import type { Favorite, FavoriteNoteBlock, FavoriteType } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { resolveStreamableAssetUrl } from "../lib/media-url.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 
@@ -270,7 +271,7 @@ export const FavoritesView = memo(function FavoritesView() {
     <div data-testid="favorites-view" className="flex min-w-0 flex-1 overflow-hidden">
       {/* Left category & tags sidebar */}
       <aside className="flex w-[216px] shrink-0 flex-col border-r border-line bg-side">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between px-4">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between px-4">
           <span className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
             <Bookmark className="h-4 w-4 text-accent-ink" /> 收藏
           </span>
@@ -351,8 +352,8 @@ export const FavoritesView = memo(function FavoritesView() {
 
       {/* Middle virtualized favorites list */}
       <section className="flex w-[300px] shrink-0 flex-col border-r border-line bg-panel">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center border-b border-line px-3">
-          <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2.5 text-[13px]">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center border-b border-line px-3">
+          <div data-no-drag className="flex h-8 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2.5 text-[13px]">
             <Search className="h-3.5 w-3.5 text-ink-3" />
             <input
               value={search}
@@ -412,7 +413,7 @@ export const FavoritesView = memo(function FavoritesView() {
 
       {/* Right detail / note editor */}
       <main className="flex min-w-0 flex-1 flex-col bg-chat">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
           <span className="text-[14px] font-semibold text-ink">{subView.kind === "new" ? "新建富媒体收藏笔记" : "收藏详情"}</span>
           {activeFav && subView.kind !== "new" && (
             <div className="flex items-center gap-1.5">

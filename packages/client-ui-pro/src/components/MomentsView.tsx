@@ -23,6 +23,7 @@ import type { Moment, MomentVisibility } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { resolveDirectMediaUrl, resolveImageSrc } from "../lib/media-url.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
@@ -293,7 +294,7 @@ export const MomentsView = memo(function MomentsView() {
   return (
     <main data-testid="moments-view" className="flex min-w-0 flex-1 flex-col bg-chat">
       {/* Header */}
-      <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-5">
+      <header {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-5">
         <div className="flex items-center gap-2">
           <Compass className="h-4 w-4 text-accent-ink" />
           <h2 className="text-[15px] font-semibold text-ink">

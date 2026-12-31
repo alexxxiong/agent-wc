@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatFileSize, localizeLocalHubState } from "../lib/format.ts";
+import { runManualAccountSync } from "../lib/manual-sync.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import {
   desktopCopyHubKey,
   desktopCopyToken,
@@ -46,7 +48,8 @@ import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore, type ProColorMode, type ProTheme } from "../store/ui-store.ts";
 
 export const SettingsView = memo(function SettingsView() {
-  const { connection, localHubStatus, activeAccount, activeAccountId, sseConnected, restartLocalHub, stopLocalHub, disconnectHub } = useConnection();
+  const { connection, localHubStatus, activeAccount, activeAccountId, sseConnected, restartLocalHub, stopLocalHub, disconnectHub, refreshAccounts } =
+    useConnection();
   const queryClient = useQueryClient();
 
   const theme = useUiStore((s) => s.theme);
@@ -64,6 +67,7 @@ export const SettingsView = memo(function SettingsView() {
   const batcherStats = useEntityStore((s) => s.batcherStats);
 
   const [hubBusy, setHubBusy] = useState(false);
+  const [syncingAccount, setSyncingAccount] = useState(false);
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [autostart, setAutostart] = useState(false);
@@ -281,11 +285,29 @@ export const SettingsView = memo(function SettingsView() {
     }
   };
 
+  const handleManualSyncAccount = async () => {
+    if (!connection || !activeAccountId || syncingAccount) return;
+    setSyncingAccount(true);
+    try {
+      const result = await runManualAccountSync({
+        client: connection.client,
+        accountId: activeAccountId,
+        invalidateQueries: (queryKey) => queryClient.invalidateQueries({ queryKey }),
+        refreshAccounts,
+      });
+      showToast(result.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "同步失败");
+    } finally {
+      setSyncingAccount(false);
+    }
+  };
+
   const pendingTransfers = pendingTransfersQuery.data?.items ?? [];
 
   return (
     <main data-testid="settings-view" className="flex min-w-0 flex-1 flex-col bg-chat">
-      <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center border-b border-line px-6">
+      <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center border-b border-line px-6">
         <h2 className="text-[15px] font-semibold text-ink">偏好设置与桌面管理</h2>
       </div>
 
@@ -675,6 +697,8 @@ export const SettingsView = memo(function SettingsView() {
               <dd className="text-ink">{activeAccount?.displayName || activeAccount?.id || "-"}</dd>
               <dt className="text-ink-3">SSE 事件流</dt>
               <dd className="text-ink">{sseConnected ? "已连接（50ms rAF 批量合并）" : "重连中…"}</dd>
+              <dt className="text-ink-3">通讯录同步</dt>
+              <dd className="text-ink">{activeAccount?.contactSyncReady === false ? "增量同步中（可手动补拉）" : "已就绪"}</dd>
               <dt className="text-ink-3">引擎索引</dt>
               <dd className="tnum text-ink">
                 {threadsCount} 会话 · {contactsCount} 联系人 · {Object.keys(capabilitiesQuery.data ?? {}).length} 能力项
@@ -688,6 +712,17 @@ export const SettingsView = memo(function SettingsView() {
             </dl>
 
             <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4 text-[12px]">
+              <button
+                type="button"
+                data-testid="settings-sync-btn"
+                disabled={syncingAccount || !activeAccountId}
+                onClick={() => void handleManualSyncAccount()}
+                className="flex h-8 items-center gap-1.5 rounded-[7px] px-3 font-medium disabled:opacity-50"
+                style={{ background: "var(--pri-btn-bg)", color: "var(--pri-btn-fg)" }}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingAccount ? "animate-spin" : ""}`} />
+                {syncingAccount ? "同步中…" : "同步通讯录与群状态"}
+              </button>
               {isDesktop && connection?.local && (
                 <>
                   <button

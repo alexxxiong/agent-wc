@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState } from "react";
 import { Bookmark, Check, Compass, MessageCircle, Newspaper, Plus, Settings, UserCircle2, Users } from "lucide-react";
 import { useConnection } from "../lib/connection-context.tsx";
 import { threadBadgeCount } from "../lib/format.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore, type ProNavTab } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
@@ -76,7 +77,7 @@ export const NavRail = memo(function NavRail() {
   return (
     <nav aria-label="主导航" className="relative flex w-[58px] shrink-0 flex-col items-center bg-side pb-3 pt-[58px]">
       {/* Top macOS traffic-light clearance & drag region */}
-      <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-[52px]" />
+      <div {...dragRegionProps} className="absolute inset-x-0 top-0 h-[52px]" />
       {/* Right hairline border starting below top band */}
       <div className="pointer-events-none absolute right-0 top-[52px] bottom-0 w-px bg-line" />
 

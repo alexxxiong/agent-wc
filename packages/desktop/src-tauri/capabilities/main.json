@@ -1,6 +1,12 @@
 {
   "identifier": "main",
-  "description": "The bundled desktop interface can manage its hub and open external links.",
+  "description": "The bundled desktop interface can manage its hub, drag its overlay titlebar, and open external links.",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default", "autostart:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
+    "opener:default",
+    "autostart:default"
+  ]
 }

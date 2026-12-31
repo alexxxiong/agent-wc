@@ -470,6 +470,11 @@ function createAugmentedProxyServer(hubEndpoint, fixtures) {
       res.end(JSON.stringify({ id: "op-sync-contacts", state: "succeeded" }));
       return;
     }
+    if (req.method === "POST" && pathname === "/v1/accounts/personal/groups/sync") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "op-sync-groups", state: "succeeded" }));
+      return;
+    }
 
     if (pathname.startsWith("/v1/") || pathname.startsWith("/wx-dev/")) {
       const shouldAugmentThreads = req.method === "GET" && pathname === "/v1/accounts/personal/threads" && !reqUrl.searchParams.get("cursor");
@@ -667,12 +672,41 @@ async function main() {
     assert.ok(drawerText?.includes("今晚八点评审新版原型"), "Info drawer pin must show readable summary");
     assert.ok(!drawerText?.includes("syn-msg-grp-1"), "Info drawer pin must NOT show raw messageId");
 
-    // 3. Verify contactSyncReady=false banner sync button works and clears banner
+    // 3. Verify contactSyncReady=false banner sync button works, clears banner,
+    //    AND always-visible sidebar-sync-btn stays visible even after contactSyncReady=true!
     await page.locator('[data-testid="contact-sync-banner"] button', { hasText: "同步" }).click();
     await waitFor("contact sync triggered and banner cleared", async () => {
       return proxy.getSyncContactsCalls() >= 1 && (await page.locator('[data-testid="contact-sync-banner"]').count()) === 0;
     });
-    console.log("[e2e] contactSyncReady=false banner & manual sync trigger PASSED");
+    const syncBtnVisibleAfterReady = await page.locator('[data-testid="sidebar-sync-btn"]').isVisible();
+    assert.equal(syncBtnVisibleAfterReady, true, "Always-visible sidebar sync button must remain visible when contactSyncReady=true");
+    const callsBeforeManual = proxy.getSyncContactsCalls();
+    await page.click('[data-testid="sidebar-sync-btn"]');
+    await waitFor("always-visible sidebar sync button triggers sync", async () => {
+      return proxy.getSyncContactsCalls() > callsBeforeManual;
+    });
+    // Verify top bar drag region & single-line non-crowding of search + sync + new-chat buttons
+    const topBarCheck = await page.evaluate(() => {
+      const header = document.querySelector('[data-testid="chat-header-drag-bar"]');
+      const syncBtn = document.querySelector('[data-testid="sidebar-sync-btn"]');
+      const newBtn = document.querySelector('[data-testid="new-chat-btn"]');
+      const searchInput = document.querySelector('[data-testid="thread-search-input"]');
+      return {
+        hasDragAttr: header?.hasAttribute("data-tauri-drag-region") ?? false,
+        syncRect: syncBtn ? { h: syncBtn.getBoundingClientRect().height, top: syncBtn.getBoundingClientRect().top } : null,
+        newRect: newBtn ? { h: newBtn.getBoundingClientRect().height, top: newBtn.getBoundingClientRect().top } : null,
+        searchWidth: searchInput?.getBoundingClientRect().width ?? 0,
+      };
+    });
+    assert.equal(topBarCheck.hasDragAttr, true, "ChatHeader must expose data-tauri-drag-region");
+    assert.ok(
+      topBarCheck.syncRect && topBarCheck.newRect && Math.abs(topBarCheck.syncRect.top - topBarCheck.newRect.top) <= 2,
+      "Sync & + buttons must align on one line",
+    );
+    assert.ok(topBarCheck.searchWidth >= 70, `Search input squeezed too narrow: ${topBarCheck.searchWidth}px`);
+    const dragSyncShot = join(workDir, "verify-drag-and-sync.png");
+    await page.screenshot({ path: dragSyncShot });
+    console.log(`[e2e] Always-visible sync button + drag bar PASSED (saved ${dragSyncShot})`);
 
     // 4. Verify folded folder contains BOTH folded openim direct chat & folded group, and openim chat supports unfold!
     await page.click('[data-testid="thread-folder-minimized"]');

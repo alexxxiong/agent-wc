@@ -24,6 +24,7 @@ import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { isGroupThread, localizePreviewText, sortThreads } from "../lib/format.ts";
 import { canFoldThread, resolveMessageSenderName, resolveThreadDisplayName } from "../lib/thread-organization.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useGroupPinsQuery } from "../hooks/use-wechat-queries.ts";
 import { useEntityStore } from "../store/entity-store.ts";
 import { useUiStore } from "../store/ui-store.ts";
@@ -312,7 +313,7 @@ export const ThreadInfoDrawer = memo(function ThreadInfoDrawer({ thread, members
 
   return (
     <aside data-testid="thread-info-drawer" className="flex w-[304px] shrink-0 flex-col border-l border-line bg-side">
-      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-4">
+      <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-4">
         <span className="text-[14px] font-semibold text-ink">{isGroup ? "群聊信息" : "聊天详情"}</span>
         <div className="flex items-center gap-1">
           {isGroup && (

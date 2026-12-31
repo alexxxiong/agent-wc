@@ -6,6 +6,7 @@ import { useConnection } from "./lib/connection-context.tsx";
 import { shouldAutoMarkActiveThreadRead, threadReadManager } from "./lib/read-state-manager.ts";
 import { createReadStateCacheAdapter, isThreadCurrentlySeen, isWindowSeen } from "./lib/read-state-runtime.ts";
 import { buildCurrentRouteHash } from "./lib/router.ts";
+import { dragRegionProps } from "./lib/window-drag.ts";
 import { useContactsQuery, useGroupMembersQuery, useGroupsQuery, useOwnProfileQuery, useThreadsQuery } from "./hooks/use-wechat-queries.ts";
 import { useEntityStore } from "./store/entity-store.ts";
 import { applyDocumentAppearance, useUiStore } from "./store/ui-store.ts";
@@ -175,9 +176,12 @@ function WorkspaceShell() {
                   <ChatComposer thread={activeThread} groupMembers={groupMembers} />
                 </>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 text-ink-3">
-                  <MessageSquare className="h-9 w-9 opacity-40" />
-                  <p className="text-[13px]">选择一个会话开始聊天</p>
+                <div className="flex flex-1 flex-col">
+                  <div {...dragRegionProps} className="h-[52px] shrink-0" />
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-ink-3">
+                    <MessageSquare className="h-9 w-9 opacity-40" />
+                    <p className="text-[13px]">选择一个会话开始聊天</p>
+                  </div>
                 </div>
               )}
             </div>

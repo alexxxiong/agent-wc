@@ -4,6 +4,7 @@ import { Camera, Compass, Image as ImageIcon, Loader2, QrCode, RefreshCw, Save, 
 import type { OwnProfileGender, OwnQrCodeStyle } from "@agent-wechat/shared";
 import { bumpOwnAvatarCache } from "../lib/avatar-runtime.ts";
 import { useConnection } from "../lib/connection-context.tsx";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
 
@@ -204,7 +205,7 @@ export const MeView = memo(function MeView() {
 
   return (
     <main data-testid="me-view" className="flex min-w-0 flex-1 flex-col bg-chat">
-      <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
+      <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
         <h2 className="text-[15px] font-semibold text-ink">个人资料与状态</h2>
         <div className="flex items-center gap-2">
           {profile?.username && (

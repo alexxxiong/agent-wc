@@ -7,8 +7,10 @@ import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { formatShortTime, formatThreadLastMessageText, isGroupThread, shouldShowGroupPreviewSender, sortThreads, threadBadgeCount } from "../lib/format.ts";
 import { recordThreadSwitchDuration, usePerfRender } from "../lib/perf-monitor.ts";
+import { runManualAccountSync } from "../lib/manual-sync.ts";
 import { threadReadManager } from "../lib/read-state-manager.ts";
 import { createReadStateCacheAdapter, isThreadCurrentlySeen } from "../lib/read-state-runtime.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import {
   buildSidebarEntries,
   canFoldThread,
@@ -323,14 +325,13 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
     if (!connection || !activeAccountId || syncingContacts) return;
     setSyncingContacts(true);
     try {
-      await Promise.allSettled([connection.client.syncContacts(activeAccountId), connection.client.syncGroups(activeAccountId)]);
-      await Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: ["contacts", activeAccountId] }),
-        queryClient.invalidateQueries({ queryKey: ["groups", activeAccountId] }),
-        queryClient.invalidateQueries({ queryKey: ["threads", activeAccountId] }),
-        refreshAccounts(),
-      ]);
-      showToast("已触发通讯录与群信息同步");
+      const result = await runManualAccountSync({
+        client: connection.client,
+        accountId: activeAccountId,
+        invalidateQueries: (queryKey) => queryClient.invalidateQueries({ queryKey }),
+        refreshAccounts,
+      });
+      showToast(result.message);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "触发同步失败");
     } finally {
@@ -377,25 +378,38 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
   return (
     <aside data-testid="thread-sidebar" style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r border-line bg-side">
       {/* Compact 52px top search bar matching macOS Overlay titlebar */}
-      <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2 px-3 pl-[18px]">
+      <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center gap-1.5 px-3 pl-[18px]">
         {sidebarFolder ? (
-          <button
-            type="button"
-            data-testid="folder-back-btn"
-            onClick={() => {
-              setSearchQuery("");
-              setSidebarFolder(null);
-            }}
-            className="flex items-center gap-1 text-[13px] font-medium text-ink hover:text-accent-ink"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            <span>
-              {FOLDER_TITLES[sidebarFolder]} ({folderTotalCount})
-            </span>
-          </button>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <button
+              type="button"
+              data-testid="folder-back-btn"
+              onClick={() => {
+                setSearchQuery("");
+                setSidebarFolder(null);
+              }}
+              className="flex items-center gap-1 text-[13px] font-medium text-ink hover:text-accent-ink"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>
+                {FOLDER_TITLES[sidebarFolder]} ({folderTotalCount})
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-sync-btn"
+              disabled={syncingContacts}
+              title="同步通讯录与会话状态"
+              aria-label="同步通讯录与会话状态"
+              onClick={() => void handleManualSyncCatalog()}
+              className="relative grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] bg-field text-ink-2 hover:bg-soft hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingContacts ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         ) : (
           <>
-            <div className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
+            <div data-no-drag className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
               <Search className="h-3.5 w-3.5 shrink-0" />
               <input
                 data-testid="thread-search-input"
@@ -420,6 +434,20 @@ export const ThreadSidebar = memo(function ThreadSidebar({ threads }: { threads:
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              data-testid="sidebar-sync-btn"
+              disabled={syncingContacts}
+              title={activeAccount?.contactSyncReady === false ? "同步通讯录与会话状态（增量同步尚未完成）" : "同步通讯录与会话状态"}
+              aria-label="同步通讯录与会话状态"
+              onClick={() => void handleManualSyncCatalog()}
+              className="relative grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] bg-field text-ink-2 hover:bg-soft hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingContacts ? "animate-spin" : ""}`} />
+              {activeAccount?.contactSyncReady === false && !syncingContacts && (
+                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-1 ring-side" />
+              )}
+            </button>
             <button
               type="button"
               data-testid="new-chat-btn"

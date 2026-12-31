@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronDown, ExternalLink, Loader2, Menu, Newspaper, Plus, RefreshCw, Search, Star, UserMinus, X } from "lucide-react";
 import type { OfficialAccountMenuItem } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
 import { MarkdownArticleBody } from "./MarkdownArticleBody.tsx";
@@ -192,7 +193,7 @@ export const OfficialAccountsView = memo(function OfficialAccountsView() {
     <div data-testid="official-accounts-view" className="flex min-w-0 flex-1 overflow-hidden">
       {/* Left: Followed Official Accounts */}
       <aside className="flex w-[240px] shrink-0 flex-col border-r border-line bg-side">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between px-4">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between px-4">
           <span className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
             <Newspaper className="h-4 w-4 text-accent-ink" /> 公众号 ({accounts.length})
           </span>
@@ -261,8 +262,8 @@ export const OfficialAccountsView = memo(function OfficialAccountsView() {
 
       {/* Middle: Combined / Single OA Article Feed + Custom Menu Bar */}
       <section className="flex w-[320px] shrink-0 flex-col border-r border-line bg-panel">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-3">
-          <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2.5 text-[12px]">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-3">
+          <div data-no-drag className="flex h-8 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2.5 text-[12px]">
             <Search className="h-3.5 w-3.5 text-ink-3" />
             <input
               value={search}
@@ -386,7 +387,7 @@ export const OfficialAccountsView = memo(function OfficialAccountsView() {
 
       {/* Right: Article Markdown Reader (16px / 1.85 typography) or Service Notices */}
       <main className="flex min-w-0 flex-1 flex-col bg-chat">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
           <span className="truncate text-[14px] font-semibold text-ink">
             {noticesOpen ? `${activeOA?.displayName || "公众号"} · 服务通知` : selectedArticle?.title || activeOA?.displayName || "文章阅读器"}
           </span>

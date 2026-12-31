@@ -6,6 +6,7 @@ import type { NativeContact } from "@agent-wechat/shared";
 import { useConnection } from "../lib/connection-context.tsx";
 import { formatEmojiString } from "../lib/emoji.ts";
 import { resolveDirectMediaUrl, resolveImageSrc } from "../lib/media-url.ts";
+import { dragRegionProps } from "../lib/window-drag.ts";
 import { useUiStore } from "../store/ui-store.ts";
 import { ProAvatar } from "./Avatar.tsx";
 import { ContactLabelsPanel, ContactRequestsPanel } from "./ContactsRequestsLabels.tsx";
@@ -203,8 +204,8 @@ export const ContactsView = memo(function ContactsView({ contacts }: { contacts:
     <div data-testid="contacts-view" className="flex min-w-0 flex-1 overflow-hidden">
       {/* Contacts virtualized sidebar */}
       <aside style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r border-line bg-side">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2 px-3 pl-[18px]">
-          <div className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center gap-2 px-3 pl-[18px]">
+          <div data-no-drag className="flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-field px-2 text-[13px] text-ink-3">
             <Search className="h-3.5 w-3.5 shrink-0" />
             <input
               value={query}
@@ -327,7 +328,7 @@ export const ContactsView = memo(function ContactsView({ contacts }: { contacts:
 
       {/* Main right panel */}
       <main className="flex min-w-0 flex-1 flex-col bg-chat">
-        <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
+        <div {...dragRegionProps} className="flex h-[52px] shrink-0 items-center justify-between border-b border-line px-6">
           <h2 className="text-[15px] font-semibold text-ink">
             {contactsSubTab === "requests" ? "新的朋友" : contactsSubTab === "labels" ? "标签管理" : "联系人详情"}
           </h2>
